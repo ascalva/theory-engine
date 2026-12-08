@@ -32,6 +32,12 @@ From the owner:
   changes the chord type on the fly. The solver produces a chord with a given spread and number of
   notes in a given key, and a root outside the key is read as a modulation or another change of
   context that lets the chord exist.
+- A chord can move from one key to another, and it identifies which of its notes are in the key
+  and which are not ("the chord should be able to self identify the notes in key and not in key in
+  its metadata").
+- The live app sits in the middle of a session: the controller's MIDI goes through it, and its MIDI
+  goes on to the DAW or instrument.
+- The Python interface is built now, and it "should be object oriented and well typed".
 
 Proposals (defaults until the owner says otherwise):
 
@@ -237,6 +243,36 @@ chords) and nearby keys (modulation). Each comes back with a cost, cheapest firs
 the `ContextPolicy`. With the default policy, E♭ in C major borrows from C aeolian (♭III), E major is
 the dominant of the sixth degree (V/vi), D7 is V7/V, and Dmaj7 modulates to D major.
 
+### A chord in a key
+
+`chord.in_key(&key)` reads a chord in a key (`ChordInKey`). Every tone carries:
+
+- its role in the chord (root, third, ninth: the extensions are roles);
+- the key's degree it is written on: the degree whose note is nearest by the system's size, which
+  for note names is the degree with the same letter. A tie goes to the degree above, so the note
+  reads as a lowered degree;
+- its alteration from that degree's note: zero when the tone is in the key, a flat or a sharp (or
+  any other interval) when it is not.
+
+So a chord says which notes are in the key (`in_key()`, `out_of_key()`, `is_diatonic()`), and a
+diatonic chord has a numeral (`numeral()`, the root's degree and each tone's steps above it). In
+C major, A♭ is ♭VI with degrees ♭6, 1 and ♭3, and E7 is III7 with degrees 3, ♯5, 7 and 2.
+Alterations belong to the key and extensions to the chord, so they are separate fields.
+
+Moving a chord to another key can mean three different things, and each is its own operation:
+
+- `reread(&key)`: the same notes with new labels. This is the cast: Am is vi in C and ii in G.
+  Nothing is dropped; a note outside the new key becomes an altered degree.
+- `transfer(&key)`: the same degrees and alterations, realized in the other key. ii in C is ii
+  (Fm) in E♭, I in C ionian is i in C aeolian, and ♭VI in C is ♭VI (E♭) in G.
+- `snapped()` and `diatonic_part()`: projections onto the key. Snapping moves each altered tone to
+  its degree's note (E7 in C snaps to Em7); the diatonic part drops altered tones. Both lose
+  information, so they never happen implicitly, and applying either twice changes nothing more.
+
+The laws: re-reading keeps the chord and round-trips; transferring keeps every label and
+round-trips; transposing a chord and its key together keeps every label; a diatonic chord's numeral
+rebuilds it.
+
 ### Modulation
 
 A key is a pair: a collection and a tonic in it. Every change of key combines three moves:
@@ -309,6 +345,33 @@ moves up a major third to E G♯ B♯); in `EqualDivision<12>` it has two.
   parallel change move between collections, and the distance between two collections is their
   voice-leading distance (C to G major is one semitone; C ionian to D dorian is zero).
 
+## Live (`theory-live`)
+
+The instrument (`live/src/lib.rs`) has no I/O; `main.rs` connects it to MIDI ports and the
+terminal.
+
+- A MIDI key picks the root. Its note number is spelled in the current key (the nearest spelling on
+  the line of fifths), and every spelling is offered to `place_chord`.
+- The computer keyboard picks the chord kind: a step shape built by the key on the root's degree
+  (triad, seventh, ninth, quartal), or a fixed quality (maj, m7, ø7, sus4, add9, ...). It also sets
+  the note count, the spread, the bass (free or an inversion), the octave, the tonic and the mode.
+- The cheapest placement wins. Follow mode adopts a modulation as the new key; borrowed and applied
+  chords leave the key alone. The status line shows the chord, its numeral and its context.
+- Each chord is voiced from the previous one with `voice_chord` (no lookahead). When the notes do
+  not fit the spread, the spread widens an octave at a time rather than fall silent.
+
+It sits in the middle of a session (controller, then `theory-live`, then the DAW or instrument):
+
+- every message that is not a note passes through unchanged: pedals, pitch bend, knobs, clock,
+  SysEx;
+- chords go out on the channel the root was played on;
+- a split point makes the keys from it up pass straight through, for a melody over the chords;
+- bypass passes every note through;
+- output goes to a virtual port named "theory-engine" (or a named port), and `--virtual-input`
+  takes input from other software instead of a controller.
+
+The DAW should take its input from "theory-engine" and not from the controller, or it hears both.
+
 ## Python interface (proposal)
 
 The music-friendly layer. It renames and parses; every name maps to exactly one Rust definition.
@@ -367,6 +430,7 @@ src/
   tuning.rs                Tuning, LinearTuning, TableTuning
   temper.rs                Temperament<A, B>
   chord.rs                 ChordShape, PitchClassSet (Collection), Chord, SlashChord, readings_of
+  chord_in_key.rs          ChordInKey, ToneInKey, place_in_key: degrees, alterations, moving keys
   scale.rs                 Mode, Scale, ScaleDegree, ScaleStepShape, RomanNumeral; modulation
   voicing.rs               Voicing, VoicingRequest, voice_chord, voice_slash_chord
   midi.rs                  MidiMapping, MidiNote

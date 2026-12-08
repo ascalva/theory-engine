@@ -50,10 +50,18 @@ input from other software instead of a controller. Keys:
 | j | next mode |
 | h | follow modulations (adopt the new key) |
 | l | latch |
+| ; then a key | split: from that key up, notes pass through as a melody |
+| ' | no split |
+| 0 | bypass: every note passes through |
 | space, esc | all notes off, quit |
 
 A root outside the key is placed in the nearest context that holds its chord: borrowed from a
 parallel mode, read as an applied dominant, or a modulation. The status line says which.
+
+It is meant to sit between the controller and the DAW. Everything that is not a note (pedals, pitch
+bend, knobs, clock, SysEx) passes through unchanged, and chords keep the channel they were played
+on. In the DAW, take the track's input from "theory-engine" rather than from the controller, or
+you will hear both.
 
 DESIGN.md has the model, the decisions so far and the open questions.
 
