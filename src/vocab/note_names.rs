@@ -4,10 +4,15 @@
 //! interface, not here.
 
 use crate::chord::{Chord, ChordShape, PitchClassSet, readings_of};
+use crate::context::ContextPolicy;
 use crate::lattice::LatticeVector;
+use crate::midi::MidiMapping;
+use crate::pitch::Pitch;
 use crate::pitch::PitchClass;
+use crate::scale::{Scale, ScaleDegree};
 use crate::systems::NoteNames;
 use crate::transform::{NeoRiemannianMoves, neo_riemannian};
+use crate::tuning::LinearTuning;
 
 /// Intervals by quality and number.
 pub mod intervals {
@@ -429,4 +434,93 @@ pub fn mode_name_of(intervals: &[LatticeVector]) -> Option<String> {
                 .eq(intervals.iter().copied())
         })
         .map(|(name, _)| name.to_string())
+}
+
+/// MIDI for note names in twelve-tone equal temperament: C4 is note 60.
+pub fn twelve_tone_midi() -> MidiMapping<NoteNames, LinearTuning<NoteNames>> {
+    MidiMapping::new(
+        notes::C.in_period(4),
+        60,
+        LinearTuning::twelve_tone_equal_temperament(),
+    )
+}
+
+/// Where a scale sits on the line of fifths: the average position of its notes.
+pub fn line_of_fifths_center(scale: &Scale<NoteNames>) -> f64 {
+    let notes = scale.notes();
+    notes
+        .iter()
+        .map(|p| p.vector().coordinate(0) as f64)
+        .sum::<f64>()
+        / notes.len() as f64
+}
+
+/// The note-name pitches a MIDI note number can be spelled as, nearest first to the context's
+/// center on the line of fifths, flat side first on ties. All of them are the same key on the
+/// keyboard (B♯3, C4 and D♭♭4 are all note 60). Spelling is the unwrapping of the circle of fifths
+/// back onto the line.
+pub fn spellings_of_midi_note(number: u8, context: &Scale<NoteNames>) -> Vec<Pitch<NoteNames>> {
+    let center = line_of_fifths_center(context);
+    let base = (7 * (number as i64).rem_euclid(12)).rem_euclid(12);
+    let mut fifths: Vec<i64> = (-3..=3).map(|k| base + 12 * k).collect();
+    fifths.sort_by(|a, b| {
+        let (da, db) = ((*a as f64 - center).abs(), (*b as f64 - center).abs());
+        da.partial_cmp(&db)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then(a.cmp(b))
+    });
+    fifths
+        .into_iter()
+        .take(3)
+        .map(|f| Pitch::from_coordinates(&[f, (number as i64 - 12 - 7 * f) / 12]))
+        .collect()
+}
+
+/// The nearest spelling of a MIDI note number in a context.
+pub fn spell_midi_note(number: u8, context: &Scale<NoteNames>) -> Pitch<NoteNames> {
+    spellings_of_midi_note(number, context)[0]
+}
+
+/// Role weights for tertian chords: third and root matter most, then the seventh and extensions;
+/// the fifth matters least, so it is the first tone left out.
+pub fn tertian_role_weights() -> Vec<f64> {
+    vec![3.0, 4.0, 1.0, 3.0, 2.0, 2.0, 2.0]
+}
+
+/// Low interval limits for note names in 12-TET (cents above C0): below C2 adjacent pitches at
+/// least a fifth apart, below C3 at least a minor third.
+pub fn standard_low_interval_limits() -> Vec<(f64, f64)> {
+    vec![(2400.0, 700.0), (3600.0, 300.0)]
+}
+
+/// A default context policy. Borrowing prefers the parallel minor, then the modes one note away,
+/// then the rest. An applied chord is read as the dominant of a tonicized degree (harmonic minor
+/// first, then major). Modulation reaches up to three fifths either way, nearer keys first. These
+/// are defaults to tune, not rules.
+pub fn standard_context_policy() -> ContextPolicy<NoteNames> {
+    use intervals::*;
+    ContextPolicy {
+        parallel_modes: vec![
+            (modes::aeolian(), 1.0),
+            (modes::dorian(), 1.5),
+            (modes::mixolydian(), 1.5),
+            (modes::harmonic_minor(), 1.75),
+            (modes::melodic_minor(), 2.0),
+            (modes::phrygian(), 2.0),
+            (modes::lydian(), 2.0),
+            (modes::locrian(), 3.0),
+        ],
+        tonicizations: vec![(modes::harmonic_minor(), 1.0), (modes::ionian(), 1.0)],
+        tonicization_function: ScaleDegree::from_ordinal(5),
+        modulations: vec![
+            (PERFECT_FIFTH.interval_class(), 2.0),
+            (PERFECT_FOURTH.interval_class(), 2.0),
+            (MAJOR_SECOND.interval_class(), 2.5),
+            (MINOR_SEVENTH.interval_class(), 2.5),
+            (MAJOR_SIXTH.interval_class(), 3.0),
+            (MINOR_THIRD.interval_class(), 3.0),
+        ],
+        note_outside_key: 3.0,
+        note_changed: 0.25,
+    }
 }

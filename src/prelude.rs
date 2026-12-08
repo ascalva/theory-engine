@@ -3,11 +3,13 @@
 //! imported on purpose.
 
 pub use crate::chord::{Chord, ChordShape, Collection, PitchClassSet, SlashChord, readings_of};
+pub use crate::context::{ChordRequest, ContextChange, ContextPolicy, Placement, place_chord};
 pub use crate::error::Error;
 pub use crate::geometry::{
-    FourierCoefficient, VoiceLeading, fourier_coefficients, maximally_even_set,
-    minimal_voice_leading,
+    CircleView, FourierCoefficient, VoiceLeading, circle_view, fourier_coefficients,
+    maximally_even_set, minimal_voice_leading,
 };
+pub use crate::midi::{MidiMapping, MidiNote, equal_twelve_pitch};
 pub use crate::pitch::{Interval, IntervalClass, Pitch, PitchClass};
 pub use crate::scale::{
     Mode, Modulation, RomanNumeral, Scale, ScaleDegree, ScaleStepShape, modulation_between,
@@ -25,3 +27,4 @@ pub use crate::transform::{
     neo_riemannian, reflection, shortest_move_sequence, tone_roles, transposition,
 };
 pub use crate::tuning::{LinearTuning, TableTuning, Tuning};
+pub use crate::voicing::{Voicing, VoicingRequest, VoicingWeights, voice_chord, voice_slash_chord};

@@ -137,3 +137,36 @@ pub fn maximally_even_set<const N: i64>(
         (0..size).map(|j| PitchClass::from_coordinates(&[(N * j + mode_index).div_euclid(size)])),
     )
 }
+
+/// A set drawn on a circle of `N` positions where neighbouring points are `step` steps apart.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CircleView<S: System> {
+    /// Each note and its angle in radians.
+    pub points: Vec<(PitchClass<S>, f64)>,
+    /// The centre of mass of the points, as (x, y).
+    pub centroid: (f64, f64),
+}
+
+/// Draw a set of EqualDivision<N> on the circle whose neighbouring points are `step` steps apart:
+/// step 1 is the chromatic circle, and step 7 in twelve is the circle of fifths. Angles follow the
+/// Fourier transform's sign, so the centroid is exactly the set's Fourier coefficient at `step`
+/// divided by its size: how far the polygon leans and where it points.
+pub fn circle_view<const N: i64>(
+    set: &PitchClassSet<EqualDivision<N>>,
+    step: i64,
+) -> CircleView<EqualDivision<N>> {
+    let points: Vec<(PitchClass<EqualDivision<N>>, f64)> = set
+        .notes()
+        .into_iter()
+        .map(|p| {
+            let angle =
+                -2.0 * std::f64::consts::PI * (step * p.vector().coordinate(0)) as f64 / N as f64;
+            (p, angle)
+        })
+        .collect();
+    let size = points.len().max(1) as f64;
+    let centroid = points.iter().fold((0.0, 0.0), |(x, y), &(_, a)| {
+        (x + a.cos() / size, y + a.sin() / size)
+    });
+    CircleView { points, centroid }
+}

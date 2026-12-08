@@ -47,9 +47,11 @@
 #![forbid(unsafe_code)]
 
 pub mod chord;
+pub mod context;
 pub mod error;
 pub mod geometry;
 pub mod lattice;
+pub mod midi;
 pub mod pitch;
 pub mod prelude;
 pub mod scale;
@@ -60,6 +62,7 @@ pub mod temper;
 pub mod transform;
 pub mod tuning;
 pub mod vocab;
+pub mod voicing;
 
 pub use error::Error;
 pub use system::System;
