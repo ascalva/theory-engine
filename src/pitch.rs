@@ -2,7 +2,7 @@
 //! (points). Pitches are displacements from the system's origin, stored as coordinates.
 
 use crate::error::Error;
-use crate::lattice::Vector;
+use crate::lattice::LatticeVector;
 use crate::system::{self, System};
 use std::fmt;
 use std::marker::PhantomData;
@@ -14,21 +14,22 @@ macro_rules! object {
         $(#[$doc])*
         #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
         pub struct $name<S: System> {
-            v: Vector,
+            v: LatticeVector,
             _s: PhantomData<S>,
         }
 
         impl<S: System> $name<S> {
-            /// The coordinates, as stored (no reduction).
-            pub const fn raw(v: Vector) -> Self {
+            /// Wrap coordinates as they are. For classes the caller guarantees the vector is
+            /// already reduced; the public constructors reduce.
+            pub(crate) const fn raw(v: LatticeVector) -> Self {
                 $name { v, _s: PhantomData }
             }
             /// The coordinates.
-            pub fn vector(&self) -> Vector {
+            pub fn vector(&self) -> LatticeVector {
                 self.v
             }
             /// The coordinates the system uses (the first `RANK`).
-            pub fn coords(&self) -> &[i64] {
+            pub fn coordinates(&self) -> &[i64] {
                 &self.v.0[..S::RANK]
             }
         }
@@ -54,19 +55,19 @@ object!(
 
 impl<S: System> Interval<S> {
     /// An interval from coordinates.
-    pub fn new(coords: &[i64]) -> Self {
-        Self::raw(Vector::from_slice(coords))
+    pub fn from_coordinates(coords: &[i64]) -> Self {
+        Self::raw(LatticeVector::from_coordinates(coords))
     }
     /// The zero interval.
     pub fn zero() -> Self {
-        Self::raw(Vector::ZERO)
+        Self::raw(LatticeVector::ZERO)
     }
     /// The period (octave, tritave, ...).
     pub fn period() -> Self {
         Self::raw(system::period::<S>())
     }
     /// Forget the period.
-    pub fn class(self) -> IntervalClass<S> {
+    pub fn interval_class(self) -> IntervalClass<S> {
         IntervalClass::from_vector(self.v)
     }
     /// The system's size of this interval.
@@ -74,65 +75,65 @@ impl<S: System> Interval<S> {
         S::size(&self.v)
     }
     /// How many whole periods the interval spans (floor).
-    pub fn periods(&self) -> i64 {
-        system::periods::<S>(&self.v)
+    pub fn whole_periods(&self) -> i64 {
+        system::whole_periods::<S>(&self.v)
     }
 }
 
 impl<S: System> IntervalClass<S> {
     /// The class of a vector.
-    pub fn from_vector(v: Vector) -> Self {
-        Self::raw(system::reduce::<S>(v))
+    pub fn from_vector(v: LatticeVector) -> Self {
+        Self::raw(system::class_representative::<S>(v))
     }
     /// A class from coordinates.
-    pub fn new(coords: &[i64]) -> Self {
-        Self::from_vector(Vector::from_slice(coords))
+    pub fn from_coordinates(coords: &[i64]) -> Self {
+        Self::from_vector(LatticeVector::from_coordinates(coords))
     }
     /// The zero class.
     pub fn zero() -> Self {
-        Self::raw(Vector::ZERO)
+        Self::raw(LatticeVector::ZERO)
     }
     /// The member of this class that lies in the first period (size in [0, period)).
-    pub fn lift(self) -> Interval<S> {
-        Interval::raw(system::lift::<S>(self.v))
+    pub fn in_first_period(self) -> Interval<S> {
+        Interval::raw(system::lift_into_first_period::<S>(self.v))
     }
 }
 
 impl<S: System> Pitch<S> {
     /// A pitch from coordinates (its displacement from the origin).
-    pub fn new(coords: &[i64]) -> Self {
-        Self::raw(Vector::from_slice(coords))
+    pub fn from_coordinates(coords: &[i64]) -> Self {
+        Self::raw(LatticeVector::from_coordinates(coords))
     }
     /// The system's origin.
     pub fn origin() -> Self {
-        Self::raw(Vector::ZERO)
+        Self::raw(LatticeVector::ZERO)
     }
     /// Forget the period.
-    pub fn class(self) -> PitchClass<S> {
+    pub fn pitch_class(self) -> PitchClass<S> {
         PitchClass::from_vector(self.v)
     }
     /// Which period the pitch lies in, counted from the origin (the octave number for note names).
     pub fn period_number(&self) -> i64 {
-        system::periods::<S>(&self.v)
+        system::whole_periods::<S>(&self.v)
     }
 }
 
 impl<S: System> PitchClass<S> {
     /// The class of a vector.
-    pub fn from_vector(v: Vector) -> Self {
-        Self::raw(system::reduce::<S>(v))
+    pub fn from_vector(v: LatticeVector) -> Self {
+        Self::raw(system::class_representative::<S>(v))
     }
     /// A class from coordinates.
-    pub fn new(coords: &[i64]) -> Self {
-        Self::from_vector(Vector::from_slice(coords))
+    pub fn from_coordinates(coords: &[i64]) -> Self {
+        Self::from_vector(LatticeVector::from_coordinates(coords))
     }
     /// The class of the origin.
     pub fn origin() -> Self {
-        Self::raw(Vector::ZERO)
+        Self::raw(LatticeVector::ZERO)
     }
     /// The pitch of this class in period `n` (C at 4 is C4 for note names).
-    pub fn at(self, n: i64) -> Pitch<S> {
-        Pitch::raw(system::lift::<S>(self.v) + system::period::<S>() * n)
+    pub fn in_period(self, n: i64) -> Pitch<S> {
+        Pitch::raw(system::lift_into_first_period::<S>(self.v) + system::period::<S>() * n)
     }
 }
 
@@ -279,7 +280,7 @@ macro_rules! text {
         impl<S: System> FromStr for $name<S> {
             type Err = Error;
             fn from_str(s: &str) -> Result<Self, Error> {
-                let make: fn(Vector) -> $name<S> = $make;
+                let make: fn(LatticeVector) -> $name<S> = $make;
                 S::$parse(s).map(make).ok_or_else(|| Error::Parse {
                     what: $what,
                     input: s.to_string(),

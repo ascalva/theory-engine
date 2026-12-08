@@ -8,29 +8,29 @@ pub const MAX_RANK: usize = 8;
 
 /// An element of ℤ^MAX_RANK. A system of rank r uses the first r coordinates; the rest stay zero.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
-pub struct Vector(pub [i64; MAX_RANK]);
+pub struct LatticeVector(pub [i64; MAX_RANK]);
 
-impl Vector {
+impl LatticeVector {
     /// The zero vector.
-    pub const ZERO: Vector = Vector([0; MAX_RANK]);
+    pub const ZERO: LatticeVector = LatticeVector([0; MAX_RANK]);
 
     /// `m` steps along coordinate axis `k`.
-    pub const fn axis(k: usize, m: i64) -> Vector {
+    pub const fn along_axis(k: usize, m: i64) -> LatticeVector {
         let mut c = [0; MAX_RANK];
         c[k] = m;
-        Vector(c)
+        LatticeVector(c)
     }
 
     /// A vector from its leading coordinates.
-    pub fn from_slice(xs: &[i64]) -> Vector {
+    pub fn from_coordinates(xs: &[i64]) -> LatticeVector {
         assert!(xs.len() <= MAX_RANK, "at most {MAX_RANK} coordinates");
         let mut c = [0; MAX_RANK];
         c[..xs.len()].copy_from_slice(xs);
-        Vector(c)
+        LatticeVector(c)
     }
 
     /// Coordinate `k`.
-    pub fn get(&self, k: usize) -> i64 {
+    pub fn coordinate(&self, k: usize) -> i64 {
         self.0[k]
     }
 
@@ -40,69 +40,69 @@ impl Vector {
     }
 
     /// The inner product with real weights (used by linear tunings).
-    pub fn weigh(&self, w: &[f64; MAX_RANK]) -> f64 {
+    pub fn weighted_sum(&self, w: &[f64; MAX_RANK]) -> f64 {
         self.0.iter().zip(w).map(|(&x, &y)| x as f64 * y).sum()
     }
 }
 
-impl fmt::Debug for Vector {
+impl fmt::Debug for LatticeVector {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let last = self.0.iter().rposition(|&x| x != 0).map_or(1, |k| k + 1);
         f.debug_list().entries(&self.0[..last]).finish()
     }
 }
 
-impl Add for Vector {
-    type Output = Vector;
-    fn add(self, o: Vector) -> Vector {
-        Vector(std::array::from_fn(|k| self.0[k] + o.0[k]))
+impl Add for LatticeVector {
+    type Output = LatticeVector;
+    fn add(self, o: LatticeVector) -> LatticeVector {
+        LatticeVector(std::array::from_fn(|k| self.0[k] + o.0[k]))
     }
 }
 
-impl Sub for Vector {
-    type Output = Vector;
-    fn sub(self, o: Vector) -> Vector {
-        Vector(std::array::from_fn(|k| self.0[k] - o.0[k]))
+impl Sub for LatticeVector {
+    type Output = LatticeVector;
+    fn sub(self, o: LatticeVector) -> LatticeVector {
+        LatticeVector(std::array::from_fn(|k| self.0[k] - o.0[k]))
     }
 }
 
-impl Neg for Vector {
-    type Output = Vector;
-    fn neg(self) -> Vector {
-        Vector(self.0.map(|x| -x))
+impl Neg for LatticeVector {
+    type Output = LatticeVector;
+    fn neg(self) -> LatticeVector {
+        LatticeVector(self.0.map(|x| -x))
     }
 }
 
-impl Mul<i64> for Vector {
-    type Output = Vector;
-    fn mul(self, n: i64) -> Vector {
-        Vector(self.0.map(|x| n * x))
+impl Mul<i64> for LatticeVector {
+    type Output = LatticeVector;
+    fn mul(self, n: i64) -> LatticeVector {
+        LatticeVector(self.0.map(|x| n * x))
     }
 }
 
-impl AddAssign for Vector {
-    fn add_assign(&mut self, o: Vector) {
+impl AddAssign for LatticeVector {
+    fn add_assign(&mut self, o: LatticeVector) {
         *self = *self + o;
     }
 }
 
-impl SubAssign for Vector {
-    fn sub_assign(&mut self, o: Vector) {
+impl SubAssign for LatticeVector {
+    fn sub_assign(&mut self, o: LatticeVector) {
         *self = *self - o;
     }
 }
 
 /// An integer matrix sending ℤ^cols to ℤ^rows, with both at most MAX_RANK.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-pub struct Matrix {
+pub struct IntegerMatrix {
     rows: usize,
     cols: usize,
     m: [[i64; MAX_RANK]; MAX_RANK],
 }
 
-impl Matrix {
+impl IntegerMatrix {
     /// A matrix from its rows. Every row must have the same length.
-    pub fn from_rows(rows: &[&[i64]]) -> Matrix {
+    pub fn from_rows(rows: &[&[i64]]) -> IntegerMatrix {
         let cols = rows.first().map_or(0, |r| r.len());
         assert!(
             rows.len() <= MAX_RANK && cols <= MAX_RANK,
@@ -113,7 +113,7 @@ impl Matrix {
             assert_eq!(r.len(), cols, "rows of different lengths");
             m[i][..cols].copy_from_slice(r);
         }
-        Matrix {
+        IntegerMatrix {
             rows: rows.len(),
             cols,
             m,
@@ -121,13 +121,13 @@ impl Matrix {
     }
 
     /// The n × n identity.
-    pub fn identity(n: usize) -> Matrix {
+    pub fn identity(n: usize) -> IntegerMatrix {
         assert!(n <= MAX_RANK);
         let mut m = [[0; MAX_RANK]; MAX_RANK];
         for (k, row) in m.iter_mut().enumerate().take(n) {
             row[k] = 1;
         }
-        Matrix {
+        IntegerMatrix {
             rows: n,
             cols: n,
             m,
@@ -135,8 +135,8 @@ impl Matrix {
     }
 
     /// n × n scalar matrix.
-    pub fn scalar(n: usize, s: i64) -> Matrix {
-        let mut out = Matrix::identity(n);
+    pub fn scalar(n: usize, s: i64) -> IntegerMatrix {
+        let mut out = IntegerMatrix::identity(n);
         for (k, row) in out.m.iter_mut().enumerate().take(n) {
             row[k] = s;
         }
@@ -153,21 +153,21 @@ impl Matrix {
         self.cols
     }
 
-    /// Entry (r, c).
-    pub fn get(&self, r: usize, c: usize) -> i64 {
+    /// Entry (row r, column c).
+    pub fn entry(&self, r: usize, c: usize) -> i64 {
         self.m[r][c]
     }
 
     /// Column `c` as a vector.
-    pub fn column(&self, c: usize) -> Vector {
-        Vector(std::array::from_fn(|r| {
+    pub fn column(&self, c: usize) -> LatticeVector {
+        LatticeVector(std::array::from_fn(|r| {
             if r < self.rows { self.m[r][c] } else { 0 }
         }))
     }
 
     /// M v, reading the first `cols` coordinates of v.
-    pub fn apply(&self, v: &Vector) -> Vector {
-        Vector(std::array::from_fn(|r| {
+    pub fn apply(&self, v: &LatticeVector) -> LatticeVector {
+        LatticeVector(std::array::from_fn(|r| {
             if r < self.rows {
                 (0..self.cols).map(|c| self.m[r][c] * v.0[c]).sum()
             } else {
@@ -177,7 +177,7 @@ impl Matrix {
     }
 
     /// The composite self ∘ other (first `other`, then `self`).
-    pub fn compose(&self, other: &Matrix) -> Matrix {
+    pub fn compose(&self, other: &IntegerMatrix) -> IntegerMatrix {
         assert_eq!(self.cols, other.rows, "matrix sizes do not compose");
         let mut m = [[0; MAX_RANK]; MAX_RANK];
         for (r, row) in m.iter_mut().enumerate().take(self.rows) {
@@ -185,7 +185,7 @@ impl Matrix {
                 *entry = (0..self.cols).map(|k| self.m[r][k] * other.m[k][c]).sum();
             }
         }
-        Matrix {
+        IntegerMatrix {
             rows: self.rows,
             cols: other.cols,
             m,
@@ -223,10 +223,10 @@ impl Matrix {
     }
 
     /// A basis of the kernel { v in ℤ^cols : M v = 0 }, from unimodular column operations.
-    pub fn kernel(&self) -> Vec<Vector> {
+    pub fn kernel(&self) -> Vec<LatticeVector> {
         let (rows, cols) = (self.rows, self.cols);
         let mut a = self.m;
-        let mut u = Matrix::identity(cols).m;
+        let mut u = IntegerMatrix::identity(cols).m;
         let swap = |x: &mut [[i64; MAX_RANK]; MAX_RANK], i: usize, j: usize| {
             for row in x.iter_mut() {
                 row.swap(i, j);
@@ -265,12 +265,12 @@ impl Matrix {
             }
         }
         (p..cols)
-            .map(|c| Vector(std::array::from_fn(|r| if r < cols { u[r][c] } else { 0 })))
+            .map(|c| LatticeVector(std::array::from_fn(|r| if r < cols { u[r][c] } else { 0 })))
             .collect()
     }
 }
 
-impl fmt::Debug for Matrix {
+impl fmt::Debug for IntegerMatrix {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_list()
             .entries((0..self.rows).map(|r| &self.m[r][..self.cols]))
@@ -284,7 +284,7 @@ mod tests {
 
     #[test]
     fn kernel_of_a_val() {
-        let m = Matrix::from_rows(&[&[7, 12]]);
+        let m = IntegerMatrix::from_rows(&[&[7, 12]]);
         let k = m.kernel();
         assert_eq!(k.len(), 1);
         assert!(m.apply(&k[0]).is_zero());
@@ -294,10 +294,16 @@ mod tests {
 
     #[test]
     fn determinant_small() {
-        assert_eq!(Matrix::from_rows(&[&[2, 1], &[7, 4]]).determinant(), 1);
-        assert_eq!(Matrix::from_rows(&[&[0, 1], &[1, 0]]).determinant(), -1);
         assert_eq!(
-            Matrix::from_rows(&[&[1, 2, 3], &[4, 5, 6], &[7, 8, 10]]).determinant(),
+            IntegerMatrix::from_rows(&[&[2, 1], &[7, 4]]).determinant(),
+            1
+        );
+        assert_eq!(
+            IntegerMatrix::from_rows(&[&[0, 1], &[1, 0]]).determinant(),
+            -1
+        );
+        assert_eq!(
+            IntegerMatrix::from_rows(&[&[1, 2, 3], &[4, 5, 6], &[7, 8, 10]]).determinant(),
             -3
         );
     }

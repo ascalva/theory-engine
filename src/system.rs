@@ -1,6 +1,6 @@
 //! A system fixes what coordinates mean: rank, period (equivalence), size, and notation.
 
-use crate::lattice::{MAX_RANK, Vector};
+use crate::lattice::{LatticeVector, MAX_RANK};
 use std::fmt;
 use std::hash::Hash;
 
@@ -18,73 +18,73 @@ pub trait System: Copy + Eq + Ord + Hash + fmt::Debug + Default + Send + Sync + 
 
     /// The system's own measure of interval size. It must be linear and positive on the period.
     /// It numbers periods (octave numbers) and lifts a class into the first period.
-    fn size(v: &Vector) -> f64;
+    fn size(v: &LatticeVector) -> f64;
 
     /// A secondary order for display when sizes tie.
-    fn tiebreak(_v: &Vector) -> f64 {
+    fn display_tiebreak(_v: &LatticeVector) -> f64 {
         0.0
     }
 
     /// Print an interval.
-    fn write_interval(v: &Vector, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    fn write_interval(v: &LatticeVector, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write_coords::<Self>(v, f)
     }
     /// Print an interval class (given by its canonical representative).
-    fn write_interval_class(v: &Vector, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    fn write_interval_class(v: &LatticeVector, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write_coords::<Self>(v, f)
     }
     /// Print a pitch (given as its displacement from the system's origin).
-    fn write_pitch(v: &Vector, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    fn write_pitch(v: &LatticeVector, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write_coords::<Self>(v, f)
     }
     /// Print a pitch class.
-    fn write_pitch_class(v: &Vector, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    fn write_pitch_class(v: &LatticeVector, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write_coords::<Self>(v, f)
     }
-    /// A chord symbol for a set of pitch classes, if the system's vocabulary has one.
-    fn chord_symbol(_notes: &[Vector]) -> Option<String> {
-        None
+    /// Every chord symbol the system's vocabulary has for a set of pitch classes.
+    fn chord_symbols(_notes: &[LatticeVector]) -> Vec<String> {
+        Vec::new()
     }
-    /// A name for a mode (given by its steps above the tonic), if the vocabulary has one.
-    fn mode_name(_steps: &[Vector]) -> Option<String> {
+    /// A name for a mode (given by its intervals above the tonic), if the vocabulary has one.
+    fn mode_name(_intervals: &[LatticeVector]) -> Option<String> {
         None
     }
 
     /// Parse an interval.
-    fn parse_interval(s: &str) -> Option<Vector> {
+    fn parse_interval(s: &str) -> Option<LatticeVector> {
         parse_coords::<Self>(s)
     }
     /// Parse an interval class.
-    fn parse_interval_class(s: &str) -> Option<Vector> {
+    fn parse_interval_class(s: &str) -> Option<LatticeVector> {
         Self::parse_interval(s)
     }
     /// Parse a pitch.
-    fn parse_pitch(s: &str) -> Option<Vector> {
+    fn parse_pitch(s: &str) -> Option<LatticeVector> {
         parse_coords::<Self>(s)
     }
     /// Parse a pitch class.
-    fn parse_pitch_class(s: &str) -> Option<Vector> {
+    fn parse_pitch_class(s: &str) -> Option<LatticeVector> {
         Self::parse_pitch(s)
     }
 }
 
 /// The period as a vector.
-pub fn period<S: System>() -> Vector {
-    Vector::axis(S::PERIOD_AXIS, S::PERIOD_STEPS)
+pub fn period<S: System>() -> LatticeVector {
+    LatticeVector::along_axis(S::PERIOD_AXIS, S::PERIOD_STEPS)
 }
 
 /// The canonical representative of v's class: the period coordinate reduced modulo the period.
-pub fn reduce<S: System>(v: Vector) -> Vector {
+pub fn class_representative<S: System>(v: LatticeVector) -> LatticeVector {
     if S::PERIOD_STEPS == 0 {
         return v;
     }
     let mut c = v.0;
     c[S::PERIOD_AXIS] = c[S::PERIOD_AXIS].rem_euclid(S::PERIOD_STEPS);
-    Vector(c)
+    LatticeVector(c)
 }
 
 /// How many whole periods v spans, by the system's size (floor). Zero without a period.
-pub fn periods<S: System>(v: &Vector) -> i64 {
+pub fn whole_periods<S: System>(v: &LatticeVector) -> i64 {
     if S::PERIOD_STEPS == 0 {
         return 0;
     }
@@ -93,26 +93,26 @@ pub fn periods<S: System>(v: &Vector) -> i64 {
 }
 
 /// The member of v's class whose size lies in [0, period): the class lifted into the first period.
-pub fn lift<S: System>(v: Vector) -> Vector {
-    v - period::<S>() * periods::<S>(&v)
+pub fn lift_into_first_period<S: System>(v: LatticeVector) -> LatticeVector {
+    v - period::<S>() * whole_periods::<S>(&v)
 }
 
 /// Display order of a vector: size, then the tiebreak.
-pub fn order_key<S: System>(v: &Vector) -> (f64, f64) {
-    (S::size(v), S::tiebreak(v))
+pub fn display_order_key<S: System>(v: &LatticeVector) -> (f64, f64) {
+    (S::size(v), S::display_tiebreak(v))
 }
 
 /// Sort vectors by the system's display order.
-pub fn sort_by_order<S: System>(vs: &mut [Vector]) {
+pub fn sort_for_display<S: System>(vs: &mut [LatticeVector]) {
     vs.sort_by(|a, b| {
-        let (ka, kb) = (order_key::<S>(a), order_key::<S>(b));
+        let (ka, kb) = (display_order_key::<S>(a), display_order_key::<S>(b));
         ka.partial_cmp(&kb)
             .unwrap_or(std::cmp::Ordering::Equal)
             .then(a.cmp(b))
     });
 }
 
-fn write_coords<S: System>(v: &Vector, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+fn write_coords<S: System>(v: &LatticeVector, f: &mut fmt::Formatter<'_>) -> fmt::Result {
     write!(f, "[")?;
     for (k, x) in v.0.iter().take(S::RANK.min(MAX_RANK)).enumerate() {
         if k > 0 {
@@ -123,11 +123,11 @@ fn write_coords<S: System>(v: &Vector, f: &mut fmt::Formatter<'_>) -> fmt::Resul
     write!(f, "]")
 }
 
-fn parse_coords<S: System>(s: &str) -> Option<Vector> {
+fn parse_coords<S: System>(s: &str) -> Option<LatticeVector> {
     let inner = s.trim().strip_prefix('[')?.strip_suffix(']')?;
     let xs: Vec<i64> = inner
         .split_whitespace()
         .map(|t| t.parse().ok())
         .collect::<Option<_>>()?;
-    (xs.len() == S::RANK).then(|| Vector::from_slice(&xs))
+    (xs.len() == S::RANK).then(|| LatticeVector::from_coordinates(&xs))
 }

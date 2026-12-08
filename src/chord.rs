@@ -8,18 +8,18 @@ use std::ops::{Add, BitAnd, BitOr, Sub};
 
 /// Interval classes above a reference point, in order. The order gives tone roles.
 #[derive(Clone, PartialEq, Eq, Hash)]
-pub struct Shape<S: System> {
+pub struct ChordShape<S: System> {
     tones: Vec<IntervalClass<S>>,
 }
 
-impl<S: System> Shape<S> {
+impl<S: System> ChordShape<S> {
     /// A shape from its tones, in role order.
-    pub fn new<I>(tones: I) -> Self
+    pub fn from_intervals<I>(tones: I) -> Self
     where
         I: IntoIterator,
         I::Item: Into<IntervalClass<S>>,
     {
-        Shape {
+        ChordShape {
             tones: tones.into_iter().map(Into::into).collect(),
         }
     }
@@ -40,22 +40,22 @@ impl<S: System> Shape<S> {
     }
 
     /// The tones placed with the reference point at `root`, in role order.
-    pub fn placed(&self, root: PitchClass<S>) -> Vec<PitchClass<S>> {
+    pub fn placed_at(&self, root: PitchClass<S>) -> Vec<PitchClass<S>> {
         self.tones.iter().map(|&t| root + t).collect()
     }
 
     /// The mirror image: every interval negated.
-    pub fn inverted(&self) -> Shape<S> {
-        Shape {
+    pub fn mirrored(&self) -> ChordShape<S> {
+        ChordShape {
             tones: self.tones.iter().map(|&t| -t).collect(),
         }
     }
 }
 
-impl<S: System, T: Into<IntervalClass<S>>> BitOr<T> for Shape<S> {
-    type Output = Shape<S>;
+impl<S: System, T: Into<IntervalClass<S>>> BitOr<T> for ChordShape<S> {
+    type Output = ChordShape<S>;
     /// The shape with one more tone.
-    fn bitor(mut self, t: T) -> Shape<S> {
+    fn bitor(mut self, t: T) -> ChordShape<S> {
         self.tones.push(t.into());
         self
     }
@@ -63,11 +63,11 @@ impl<S: System, T: Into<IntervalClass<S>>> BitOr<T> for Shape<S> {
 
 impl<S: System> From<Interval<S>> for IntervalClass<S> {
     fn from(i: Interval<S>) -> IntervalClass<S> {
-        i.class()
+        i.interval_class()
     }
 }
 
-impl<S: System> fmt::Debug for Shape<S> {
+impl<S: System> fmt::Debug for ChordShape<S> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "(")?;
         for (k, t) in self.tones.iter().enumerate() {
@@ -77,7 +77,7 @@ impl<S: System> fmt::Debug for Shape<S> {
     }
 }
 
-impl<S: System> fmt::Display for Shape<S> {
+impl<S: System> fmt::Display for ChordShape<S> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         fmt::Debug::fmt(self, f)
     }
@@ -95,7 +95,7 @@ pub struct Chord<S: System> {
 
 impl<S: System> Chord<S> {
     /// A chord from its notes (duplicates collapse).
-    pub fn new(notes: impl IntoIterator<Item = PitchClass<S>>) -> Self {
+    pub fn from_notes(notes: impl IntoIterator<Item = PitchClass<S>>) -> Self {
         Chord {
             notes: notes.into_iter().collect(),
         }
@@ -113,9 +113,9 @@ impl<S: System> Chord<S> {
         let mut vs: Vec<_> = self
             .notes
             .iter()
-            .map(|p| system::lift::<S>(p.vector()))
+            .map(|p| system::lift_into_first_period::<S>(p.vector()))
             .collect();
-        system::sort_by_order::<S>(&mut vs);
+        system::sort_for_display::<S>(&mut vs);
         vs.into_iter().map(PitchClass::from_vector).collect()
     }
 
@@ -144,10 +144,10 @@ impl<S: System> Chord<S> {
         self.notes.is_subset(&other.notes)
     }
 
-    /// The chord symbol, if the system's vocabulary has one.
-    pub fn symbol(&self) -> Option<String> {
+    /// Every chord symbol the system's vocabulary has for these notes (C6 and Am7 for one set).
+    pub fn symbols(&self) -> Vec<String> {
         let vs: Vec<_> = self.notes.iter().map(|p| p.vector()).collect();
-        S::chord_symbol(&vs)
+        S::chord_symbols(&vs)
     }
 
     fn map(&self, f: impl Fn(PitchClass<S>) -> PitchClass<S>) -> Chord<S> {
@@ -159,7 +159,7 @@ impl<S: System> Chord<S> {
 
 impl<S: System> FromIterator<PitchClass<S>> for Chord<S> {
     fn from_iter<I: IntoIterator<Item = PitchClass<S>>>(it: I) -> Self {
-        Chord::new(it)
+        Chord::from_notes(it)
     }
 }
 
@@ -175,10 +175,13 @@ impl<S: System> fmt::Display for Chord<S> {
     /// `{}` prints the chord symbols when the vocabulary has any, otherwise the notes.
     /// `{:#}` always prints the notes.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if !f.alternate()
-            && let Some(sym) = self.symbol()
-        {
-            return write!(f, "{sym}");
+        let symbols = if f.alternate() {
+            Vec::new()
+        } else {
+            self.symbols()
+        };
+        if !symbols.is_empty() {
+            return write!(f, "{}", symbols.join("/"));
         }
         write!(f, "{{")?;
         for (k, p) in self.notes().iter().enumerate() {
@@ -195,16 +198,16 @@ impl<S: System> fmt::Debug for Chord<S> {
 }
 
 // Placing a shape: point + shape = chord.
-impl<S: System> Add<Shape<S>> for PitchClass<S> {
+impl<S: System> Add<ChordShape<S>> for PitchClass<S> {
     type Output = Chord<S>;
-    fn add(self, shape: Shape<S>) -> Chord<S> {
-        Chord::new(shape.placed(self))
+    fn add(self, shape: ChordShape<S>) -> Chord<S> {
+        Chord::from_notes(shape.placed_at(self))
     }
 }
-impl<S: System> Add<&Shape<S>> for PitchClass<S> {
+impl<S: System> Add<&ChordShape<S>> for PitchClass<S> {
     type Output = Chord<S>;
-    fn add(self, shape: &Shape<S>) -> Chord<S> {
-        Chord::new(shape.placed(self))
+    fn add(self, shape: &ChordShape<S>) -> Chord<S> {
+        Chord::from_notes(shape.placed_at(self))
     }
 }
 

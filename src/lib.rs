@@ -4,23 +4,37 @@
 //! the rules of an affine space: point + vector is a point, point − point is a vector, and
 //! point + point does not compile. Shapes are placed on points to make chords, scales and Roman
 //! numerals. Scales, transformations, tunings and temperaments are maps, applied with `apply`.
+//! Names here are explicit (MAJOR_THIRD, major_triad, ScaleDegree::from_ordinal); the Python
+//! interface is where short musical names (M3, maj, II) belong.
 //!
 //! ```
 //! use theory_engine::prelude::*;
+//! use theory_engine::vocab::note_names::{chords::*, intervals::*, modes::*, notes::*, step_shapes::*};
+//! use theory_engine::vocab::note_names::neo_riemannian_moves;
 //!
-//! assert_eq!(pitch("C4") + M3, pitch("E4"));
-//! assert_eq!(pitch("E4") - pitch("C4"), M3);
+//! let c4 = C.in_period(4);
+//! assert_eq!(c4 + MAJOR_THIRD, E.in_period(4));
+//! assert_eq!(E.in_period(4) - c4, MAJOR_THIRD);
 //!
-//! let cmaj = C + ionian();
-//! assert_eq!(cmaj.apply(II + triad()), D + minor());          // a chord from a scale degree
-//! assert_eq!((C + aeolian()).apply(VI + triad()), Ab + major()); // borrowed ♭VI
-//! let v_of_v = cmaj.tonicize(V, &ionian()).apply(V + seventh());
-//! assert_eq!(v_of_v.to_string(), "D7");                         // V7/V
+//! let c_major = C + ionian();
+//! let (second, fifth, sixth) = (
+//!     ScaleDegree::from_ordinal(2),
+//!     ScaleDegree::from_ordinal(5),
+//!     ScaleDegree::from_ordinal(6),
+//! );
+//! // A chord from a scale degree, and the same numeral borrowed from the parallel minor.
+//! assert_eq!(c_major.chord_of(&(second + triad())), D + minor_triad());
+//! assert_eq!(c_major.parallel(&aeolian()).chord_of(&(sixth + triad())), A_FLAT + major_triad());
+//! // The dominant seventh of the dominant.
+//! let applied = c_major.tonicized_at(fifth, &ionian()).chord_of(&(fifth + seventh_chord()));
+//! assert_eq!(applied, D + dominant_seventh());
 //!
-//! let [p, l, r] = plr();
-//! assert_eq!(l.apply(&(C + major())).unwrap(), E + minor());
-//! assert_eq!((l * p).apply(&(C + major())).unwrap(), Ab + major());
-//! assert_eq!(inv(C, G).apply(&(G + dominant7())).to_string(), "Dø7/Fm6");
+//! let moves = neo_riemannian_moves();
+//! let c = C + major_triad();
+//! assert_eq!(moves.leading_tone_exchange.apply(&c).unwrap(), E + minor_triad());
+//! let hexatonic_step = moves.leading_tone_exchange * moves.parallel;
+//! assert_eq!(hexatonic_step.apply(&c).unwrap(), A_FLAT + major_triad());
+//! assert_eq!(reflection(C, G).apply(&(G + dominant_seventh())).to_string(), "Dø7/Fm6");
 //! ```
 
 #![forbid(unsafe_code)]
