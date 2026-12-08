@@ -22,6 +22,10 @@ pub enum Error {
     InvalidMap(String),
     /// A search would be too large.
     TooLarge(String),
+    /// No voicing satisfies the request.
+    NoVoicing(String),
+    /// A value falls outside a representable range (a MIDI note above 127).
+    OutOfRange(String),
 }
 
 impl fmt::Display for Error {
@@ -41,6 +45,8 @@ impl fmt::Display for Error {
             Error::InvalidMode(m) => write!(f, "invalid mode: {m}"),
             Error::InvalidMap(m) => write!(f, "invalid map: {m}"),
             Error::TooLarge(m) => write!(f, "too large: {m}"),
+            Error::NoVoicing(m) => write!(f, "no voicing: {m}"),
+            Error::OutOfRange(m) => write!(f, "out of range: {m}"),
         }
     }
 }

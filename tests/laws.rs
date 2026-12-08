@@ -469,3 +469,67 @@ fn notation_round_trips() {
         );
     }
 }
+
+#[test]
+fn voicings_meet_their_requests() {
+    use theory_engine::vocab::note_names::{standard_low_interval_limits, tertian_role_weights};
+    let tet = LinearTuning::<NoteNames>::twelve_tone_equal_temperament();
+    let shapes = [
+        major_triad(),
+        minor_triad(),
+        dominant_seventh(),
+        major_seventh(),
+        minor_seventh(),
+        half_diminished_seventh(),
+        suspended_fourth(),
+        dominant_ninth(),
+    ];
+    let limits = standard_low_interval_limits();
+    let mut r = Rng::new(17);
+    let mut voiced = 0;
+    for _ in 0..400 {
+        let chord = names_pc(&mut r) + r.pick(&shapes);
+        let count = r.int(1, 6) as usize;
+        let lowest = C.in_period(r.int(1, 3));
+        let highest = lowest + 3 * OCTAVE;
+        let request = VoicingRequest {
+            role_weights: tertian_role_weights(),
+            low_interval_limits: limits.clone(),
+            ..VoicingRequest::new(count, lowest, highest, 2400.0)
+        };
+        let bass_role =
+            (r.int(0, 1) == 1).then(|| r.int(0, chord.shape().len() as i64 - 1) as usize);
+        let Ok(v) = voice_chord(&chord, bass_role, &request, None, &tet) else {
+            continue;
+        };
+        voiced += 1;
+        let cents: Vec<f64> = v.pitches().iter().map(|p| tet.pitch_cents(p)).collect();
+        assert_eq!(v.len(), count, "{chord}: {v}");
+        assert!(v.pitch_class_set().is_subset(&chord.pitch_class_set()));
+        assert!(
+            cents.windows(2).all(|w| w[1] > w[0]),
+            "distinct, ascending: {v}"
+        );
+        assert!(
+            cents[0] >= tet.pitch_cents(&lowest) && cents[count - 1] <= tet.pitch_cents(&highest)
+        );
+        assert!(cents[count - 1] - cents[0] <= 2400.0);
+        for w in cents.windows(2) {
+            for &(below, at_least) in &limits {
+                assert!(
+                    w[0] >= below || w[1] - w[0] >= at_least,
+                    "low interval in {v}"
+                );
+            }
+        }
+        if let Some(role) = bass_role {
+            assert_eq!(v.bass().unwrap().pitch_class(), chord.tones()[role]);
+        }
+        // Every tone fits when there are enough pitches, unless low interval limits crowd the
+        // register (then a role can be left out, which the weights decide).
+        if count >= chord.pitch_class_set().len() && tet.pitch_cents(&lowest) >= 3600.0 {
+            assert_eq!(v.pitch_class_set(), chord.pitch_class_set(), "{chord}: {v}");
+        }
+    }
+    assert!(voiced > 300, "only {voiced} requests could be voiced");
+}
