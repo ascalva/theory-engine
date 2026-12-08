@@ -1,0 +1,14 @@
+[package]
+name = "theory-live"
+version = "0.1.0"
+edition = "2024"
+description = "Play the theory engine from a MIDI keyboard: the keyboard picks the root, the computer keyboard picks the chord"
+publish = false
+
+[dependencies]
+theory-engine = { path = ".." }
+midir = "0.11"
+crossterm = "0.29"
+
+[lints.rust]
+unsafe_code = "forbid"

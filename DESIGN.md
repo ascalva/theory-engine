@@ -27,13 +27,20 @@ From the owner:
   them is a modulation, and the engine has to be able to say so.
 - The Rust core names intervals and engine primitives explicitly. The Python interface abstracts
   them into music-friendly names.
+- Chords keep a root, the way scales keep a tonic; inversions follow from that.
+- MIDI in and out. Like the Orchid, a MIDI keyboard selects the root and the computer keyboard
+  changes the chord type on the fly. The solver produces a chord with a given spread and number of
+  notes in a given key, and a root outside the key is read as a modulation or another change of
+  context that lets the chord exist.
 
 Proposals (defaults until the owner says otherwise):
 
 - Work is committed to main in small steps, each with passing tests.
-- A chord is its notes: C6 and Am7 are the same value. Function belongs to the Roman numeral in a
-  key, not to the chord.
-- No dependencies in the core crate.
+- No dependencies in the core crate; the live app is a separate crate (`live/`) with midir and
+  crossterm.
+- When a chord does not fit the key, the cheapest context wins, with costs in a policy (data).
+  Follow mode adopts modulations as the new key; borrowing and applied chords leave it alone.
+- Each new chord restrikes every note, common tones included.
 
 ## Principles
 
@@ -148,8 +155,9 @@ prime to its nearest number of steps in 12.
 
 ### Shapes and placed objects
 
-- `ChordShape<S>`: interval classes above a reference point, in order. The order gives tone roles.
-- `Chord<S>`: a set of pitch classes. Its identity is its notes; names are derived.
+- `ChordShape<S>`: interval classes above a root, in order. The order gives tone roles. A shape
+  need not contain the unison (rootless shapes).
+- `Chord<S>`: a root and a shape. See the next section for the levels below and above it.
 - `Mode<S>`: intervals above a tonic, within one period, starting at the unison and increasing.
 - `Scale<S>`: a tonic and a mode, read as a map from degrees to notes.
 - `Collection<S>`: a scale with its tonic forgotten (the same type as `Chord`). C ionian and D dorian
@@ -175,6 +183,59 @@ Operations:
   dominant is `c_major.tonicized_at(fifth, &ionian()).chord_of(&(fifth + seventh_chord()))`.
 - Borrowing is realizing the same numeral in another scale with the same tonic:
   `c_major.parallel(&aeolian()).chord_of(&(sixth + triad()))` is A♭.
+
+### Chords, inversions and voicings
+
+A chord has four levels, each forgetting something about the one above:
+
+| Level | Example | Forgets |
+|---|---|---|
+| `Voicing<S>` | C3 G3 E4 C5 | (pitches with octaves; doublings allowed) |
+| `SlashChord<S>` | C/E | octaves and spacing, keeping the bass |
+| `Chord<S>` | C6, Am7 | the bass, keeping the root |
+| `PitchClassSet<S>` | {C E G A} | the root |
+
+C6 and Am7 are different chords with one set of notes. C, C/E and C/G are three slash chords over one
+chord: an inversion is a slash chord whose bass is a chord tone (`inversion()` gives its role), and
+C/D is a slash chord whose bass is not. `chord.inversion(k)` puts role k in the bass;
+`voicing.as_slash_chord(&chord)` reads a voicing back. `readings_of(set, shapes)` lists every rooted
+reading of a set (Am7 and C6), because the root of a bare set is an interpretation.
+
+Inversions are used in three places: the voicing solver takes the bass role as a constraint (or
+leaves it free, so smooth motion picks inversions for a good bass line); slash chords print as C/E;
+and placement keeps chords rooted, so the numeral on a degree stays the root even when its notes
+read differently (I of C major pentatonic is C E A, rooted on C, read as Am).
+
+Maps act at every level. Transposition moves the root with the notes. A reflection moves the root to
+the image of the root (a reflected major triad sits on its dual root, Riemann's view); re-read the
+notes for the conventional root. Contextual moves re-read their result with a family of shapes, so
+`neo_riemannian(major, minor)` sends C major to C minor rooted on C.
+
+### Voicing
+
+`voice_chord(chord, bass_role, request, previous, tuning)` returns the voicing with the lowest cost
+among those that satisfy the request: note count, lowest and highest pitch, the widest span, and
+low interval limits (data, such as no thirds below C3). The cost adds the weight of roles left out,
+motion from the previous voicing, distance from a register center and distance from a preferred
+span. It voices one chord at a time and never looks ahead, so it runs live.
+
+### MIDI
+
+`MidiMapping` ties one pitch to one note number and measures the rest with a tuning; cents between
+note numbers come back as a pitch bend, so microtonal systems can drive synths that take per-note
+bends. Input is the other direction and needs a choice: a MIDI number is a 12-TET pitch, and naming
+it means unwrapping the circle of fifths back onto the line. `spellings_of_midi_note(n, key)` lists
+the spellings nearest first to the key's center on the line of fifths (E♭ in C major, D♭ over C♯ in
+F major).
+
+### Placing a chord in a key
+
+`place_chord(key, roots, request, policy)` puts a requested chord in the key: either the chord the
+key builds on the root's degree (`OnDegree`), or an exact shape (`WithShape`). When it does not fit,
+the candidates are the parallel modes (borrowing), the degrees tonicized as dominants (applied
+chords) and nearby keys (modulation). Each comes back with a cost, cheapest first; the costs are in
+the `ContextPolicy`. With the default policy, E♭ in C major borrows from C aeolian (♭III), E major is
+the dominant of the sixth degree (V/vi), D7 is V7/V, and Dmaj7 modulates to D major.
 
 ### Modulation
 
@@ -230,6 +291,20 @@ moves up a major third to E G♯ B♯); in `EqualDivision<12>` it has two.
 - `maximally_even_set(size, mode_index)` (Clough–Douthett) for `EqualDivision<N>`. The mode index
   steps through the diatonic modes in order of brightness, and the same function makes Euclidean
   rhythms.
+- Dualities, each a second way to compute the same thing:
+  - Circle pictures are the Fourier view. Drawn on the circle whose neighbours are k steps apart
+    (`circle_view`), a set's centre of mass is its k-th Fourier coefficient divided by its size: on
+    the circle of fifths that is diatonicity and the direction of the key. On the Fourier side,
+    transposition is a rotation, and interval content is the squared magnitudes.
+  - The Tonnetz and its dual. Notes as points with triads as triangles, or triads as points with
+    P, L and R as edges. `shortest_move_sequence` finds the fewest moves between two chords, a
+    shortest path in the dual.
+  - Transpositions and reflections against P, L and R (Lewin): the two groups commute, so every
+    motion between triads has a global description (`affine_maps_between`) and a contextual one
+    (`shortest_move_sequence`). C major to E minor is one leading-tone exchange, and also the
+    reflection that swaps E and G.
+  - The line of fifths against the circle of fifths: tempering wraps the line into the circle, and
+    spelling unwraps it, which is how MIDI input gets note names.
 - Keys: a key sits over its collection. Rotation moves along one collection; transposition and
   parallel change move between collections, and the distance between two collections is their
   voice-leading distance (C to G major is one semitone; C ionian to D dorian is zero).
@@ -275,7 +350,6 @@ Recorded so the core leaves room for them. None of these is built yet.
   along a tension curve. Each returns several answers.
 - Live subset: causal operations only (gesture to chord through a lens, greedy voicing with a
   register pull).
-- Voicings: multisets of pitches, and voice leading in pitch space.
 - Time: onsets and durations are another point and vector pair. Cyclic time is `EqualDivision<N>`,
   so maximally even rhythms and their Fourier view come free.
 - Run-time systems (Scala files), checked at run time instead of compile time.
@@ -292,8 +366,11 @@ src/
   pitch.rs                 Interval, IntervalClass, Pitch, PitchClass and their operators
   tuning.rs                Tuning, LinearTuning, TableTuning
   temper.rs                Temperament<A, B>
-  chord.rs                 ChordShape, Chord, Collection
+  chord.rs                 ChordShape, PitchClassSet (Collection), Chord, SlashChord, readings_of
   scale.rs                 Mode, Scale, ScaleDegree, ScaleStepShape, RomanNumeral; modulation
+  voicing.rs               Voicing, VoicingRequest, voice_chord, voice_slash_chord
+  midi.rs                  MidiMapping, MidiNote
+  context.rs               ChordRequest, ContextPolicy, place_chord
   transform.rs             Apply, AffineMap, ChordMove, tone_roles, contextual_reflection, neo_riemannian
   symmetry.rs              stabilizers, normal forms
   geometry.rs              voice leading, Fourier, maximally even sets
@@ -301,6 +378,8 @@ src/
 tests/
   laws.rs                  randomized laws
   examples.rs              worked examples
+  machinery.rs             MIDI, spelling, voicing, placement, circle views
+live/                      the live app (midir, crossterm); the instrument logic is in lib.rs
 ```
 
 No dependencies. A chord prints as its symbols when the vocabulary has any (`{}`), or always as its
@@ -310,7 +389,6 @@ notes (`{:#}`). The prelude holds the core; vocabularies are imported on purpose
 ## Open questions
 
 1. The project name; theory-engine is a placeholder.
-2. Chords and scales are treated differently today: a scale keeps its tonic and forgets it on
-   request (`collection()`), while a chord has no root and lists every name its notes allow (C6 and
-   Am7). Chords could mirror scales instead, keeping a root and forgetting it on request.
-3. The Python names above, and when to build that layer.
+2. The Python names above, and when to build that layer.
+3. Live details: whether common tones should hold instead of restriking, MPE output for microtonal
+   systems, and noticing a controller plugged in after the app starts.
