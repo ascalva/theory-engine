@@ -148,15 +148,16 @@ Voicing: one chord at a time, no lookahead. Among pitch sets that meet the count
 low-interval limits, the solver minimizes (in cents under the tuning)
 
 ```math
-w_r \sum_{i \notin V} \rho_i
-+ \frac{1}{100}\Bigl(w_m\, \delta(V, V_{\mathrm{prev}}) + w_c \bigl\lvert \bar V - c \bigr\rvert
-+ w_s \bigl\lvert \mathrm{span}(V) - s^{*} \bigr\rvert\Bigr),
-\qquad
-\delta(U, V) = \sum_{u \in U} \min_{v \in V} \lvert u - v \rvert + \sum_{v \in V} \min_{u \in U} \lvert u - v \rvert ,
+w_r \sum_{i \notin V} \rho_i + \frac{1}{100}\Bigl(w_m\, \delta(V, V_{\mathrm{prev}})
++ w_c \bigl\lvert \bar V - c \bigr\rvert + w_s \bigl\lvert \mathrm{span}(V) - s^{*} \bigr\rvert\Bigr),
 ```
 
-where $`\rho_i`$ weighs role $`i`$, $`\bar V`$ is the mean pitch, $`c`$ the register center and
-$`s^{*}`$ the preferred span.
+where $`\rho_i`$ weighs role $`i`$, $`\bar V`$ is the mean pitch, $`c`$ the register center,
+$`s^{*}`$ the preferred span, and the motion is the symmetric nearest-pitch distance
+
+```math
+\delta(U, V) = \sum_{u \in U} \min_{v \in V} \lvert u - v \rvert + \sum_{v \in V} \min_{u \in U} \lvert u - v \rvert .
+```
 
 ## Use
 
