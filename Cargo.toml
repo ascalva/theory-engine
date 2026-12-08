@@ -12,3 +12,5 @@ unsafe_code = "forbid"
 
 [workspace]
 members = ["live"]
+# python/ is its own workspace, built with maturin.
+exclude = ["python"]

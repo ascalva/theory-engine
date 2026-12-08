@@ -1,1 +1,7 @@
 /target
+/python/target
+/python/.env
+__pycache__/
+*.so
+.mypy_cache/
+.pytest_cache/

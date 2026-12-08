@@ -1,0 +1,6 @@
+# Generic classes take subscripts at runtime (PEP 560); type checkers know them from the class
+# parameters.
+theory\._native\.\w+\.__class_getitem__
+# PyO3 fills a numeric slot once, so Python shows the reflected method too; it returns
+# NotImplemented for operand types the class does not handle.
+theory\._native\.\w+\.__r(add|sub|mul|matmul|truediv|and|or)__

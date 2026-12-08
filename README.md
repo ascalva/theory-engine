@@ -7,7 +7,7 @@ second view of the same values. The core assumes no particular tuning, scale siz
 note names, equal divisions and just intonation are systems built on it.
 
 Names in the Rust code are explicit. Short musical names (M3, Am7, II) belong to the Python
-interface.
+interface in `python/`.
 
 ```rust
 use theory_engine::prelude::*;
@@ -24,6 +24,23 @@ let moves = neo_riemannian_moves();
 let hexatonic_step = moves.leading_tone_exchange * moves.parallel;
 assert_eq!(hexatonic_step.apply(&(C + major_triad())).unwrap(), A_FLAT + major_triad());
 ```
+
+## Python
+
+The `theory` package wraps the engine with short names and generic classes (`Chord[NoteNames]`,
+`Chord[Edo12]`), type stubs, and the same operators:
+
+```python
+from theory import *
+
+c_major = C + ionian
+c_major(II + triad)                       # Dm: a scale maps numerals to chords
+c_major.tonicize(V)(V + seventh)          # D7
+(Ab + major).in_key(c_major).symbol       # '♭VI'
+(L @ P)(C + major)                        # A♭
+```
+
+`python/README.md` has the tour and the build steps.
 
 ## Live
 

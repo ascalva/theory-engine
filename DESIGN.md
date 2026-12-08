@@ -47,6 +47,8 @@ Proposals (defaults until the owner says otherwise):
 - When a chord does not fit the key, the cheapest context wins, with costs in a policy (data).
   Follow mode adopts modulations as the new key; borrowing and applied chords leave it alone.
 - Each new chord restrikes every note, common tones included.
+- The Python classes are generic in the system and cover eight systems; only note names get short
+  names.
 
 ## Principles
 
@@ -372,33 +374,47 @@ It sits in the middle of a session (controller, then `theory-live`, then the DAW
 
 The DAW should take its input from "theory-engine" and not from the controller, or it hears both.
 
-## Python interface (proposal)
+## Python interface
 
-The music-friendly layer. It renames and parses; every name maps to exactly one Rust definition.
+The `theory` package in `python/` (PyO3 0.30 and maturin, Python 3.14). It is object oriented and
+typed, as the owner asked, and it renames and parses without reimplementing: every method calls
+the Rust operation of the same meaning.
 
-```python
-from theory import *                  # note names by default
-
-c_major = C + ionian
-c_major(II + triad)                   # Dm: a scale is callable
-c_major(V + seventh)                  # G7
-(C + aeolian)(VI + triad)             # A♭
-c_major.tonicize(V)(V + seventh)      # D7
-L(C + maj), (L @ P)(C + maj)          # Em, A♭: @ composes
-inv(C, G)(G + dom7)                   # Dø7/Fm6
-note("C#4") + M3                      # E♯4
-chord("Am7"), scale("D dorian")       # parsing
-```
-
-- Short names: notes C to B with sharps and flats (Cs, Db); intervals P1, m2, M2, m3, M3, P4, A4,
-  d5, P5, m6, M6, m7, M7, P8, M9; degrees I to VII; step shapes triad, seventh, ninth; chord shapes
-  maj, min, dim, aug, dom7, maj7, m7, hdim7, dim7; modes ionian to locrian; moves P, L, R, T(i),
-  inv(a, b).
-- Built with PyO3 and maturin, in a uv environment, with type stubs (.pyi) so editors and type
-  checkers see the types.
-- Rust systems are compile-time types, so at first the Python layer offers a fixed set (note names;
-  12, 19, 24, 31 and 53 equal divisions; 5- and 7-limit just intonation). Run-time systems, which
-  Scala import needs anyway, would let Python choose any of them freely.
+- Values are generic in their system, as in Rust. `Pitch[NoteNames]` is `Pitch<NoteNames>`. Each
+  Python class holds an enum with one variant per system and matches on it to reach the concrete
+  Rust type. The systems are listed once (`with_systems!` in `python/src/systems.rs`); the enums,
+  the dispatch and the system classes come from that list.
+- The systems offered: NoteNames; Edo12, Edo19, Edo24, Edo31 and Edo53; Ji5 and Ji7. Each is a
+  class (a subclass of `System`, through the families `EqualDivision` and `JustIntonation`) and is
+  passed where a value needs one: `PitchClass(4, Edo12)`, `Interval("5/4", Ji5)`. Values of
+  different systems raise `TypeError` when they meet; a `Temperament` crosses between systems.
+- Operators: `+` and `-` as in Rust (point + vector, point − point, placing shapes and modes),
+  `*` by integers, `|`, `&` and `-` on sets and chords, `/` for a chord over a bass (C/E), `@` to
+  compose maps and moves (right-hand first), calls to apply a map (`scale(II + triad)`,
+  `L(chord)`, `temperament(x)`), and `C[4]` for the pitch C4.
+- Errors are `TheoryError` (a `ValueError`) and its subclasses `ParseError`, `MoveError` and
+  `VoicingError`.
+- Short names for note names: notes C to B with sharps and flats (Cs, Eb); intervals P1 to M13;
+  degrees I to VII; step shapes triad, seventh, ninth, quartal; chord shapes major, minor,
+  diminished, augmented, sus2, sus4, dom7, maj7, min7, half_dim7, dim7, min_maj7, maj6, min6,
+  dom9, maj9, min9, add9; modes ionian to locrian, harmonic_minor, melodic_minor,
+  major_pentatonic; moves P, L and R; maps T(interval) and reflect(a, b); readers note, pitch,
+  interval, chord, slash_chord and scale.
+- Three changes from the earlier proposal. `reflect(a, b)` replaces `inv(a, b)`, for the reason
+  the Rust name is reflection. Chord shapes are spelled out (major, min7) because `m7` is already
+  the minor seventh interval and `min` would hide Python's builtin under `from theory import *`.
+  `note()` reads pitch classes and `pitch()` reads pitches.
+- Defaults appear only where a call needs a value it was not given, and each is a definition
+  rather than a guess: a missing tuning is the system's own (12-TET for note names, N equal steps
+  of 1200 cents, pure primes), `place` without a policy uses the note-name vocabulary's standard
+  policy, and `tonicize(degree)` without a mode keeps the scale's mode.
+- Types: hand-written stubs (`theory/_native.pyi`) declare the generic classes. Tests run
+  `mypy --strict` on the package and on typing examples that use `assert_type` and include
+  mistakes mypy must reject, and mypy's `stubtest` checks the stubs against the compiled module.
+  mypy does not check a bound on the type of `self`, so the operations that exist only for equal
+  divisions are free functions (`fourier`, `circle_view`), where it does.
+- Tests: worked examples, randomized laws through the bindings in three systems, and the package
+  README, which runs as a doctest.
 
 ## Later layers
 
@@ -416,7 +432,6 @@ Recorded so the core leaves room for them. None of these is built yet.
 - Time: onsets and durations are another point and vector pair. Cyclic time is `EqualDivision<N>`,
   so maximally even rhythms and their Fourier view come free.
 - Run-time systems (Scala files), checked at run time instead of compile time.
-- The Python interface above.
 
 ## Rust layout
 
@@ -444,6 +459,8 @@ tests/
   examples.rs              worked examples
   machinery.rs             MIDI, spelling, voicing, placement, circle views
 live/                      the live app (midir, crossterm); the instrument logic is in lib.rs
+python/                    the Python package: PyO3 bindings (src/), the `theory` package with
+                           its stubs (theory/), tests (tests/); its own Cargo workspace
 ```
 
 No dependencies. A chord prints as its symbols when the vocabulary has any (`{}`), or always as its
@@ -453,6 +470,7 @@ notes (`{:#}`). The prelude holds the core; vocabularies are imported on purpose
 ## Open questions
 
 1. The project name; theory-engine is a placeholder.
-2. The Python names above, and when to build that layer.
+2. The Python names: built from the proposal with the three changes listed there, and not yet
+   reviewed by the owner.
 3. Live details: whether common tones should hold instead of restriking, MPE output for microtonal
    systems, and noticing a controller plugged in after the app starts.
