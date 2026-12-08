@@ -1,10 +1,20 @@
 """Randomized laws through the Python interface. The Rust tests check the algebra itself; these
 check that the bindings carry it over unchanged, in more than one system."""
 
+import cmath
+import itertools
+import math
 import random
 from collections.abc import Callable
 
 from theory import (
+    C,
+    AffineMap,
+    ChordMove,
+    ChordShape,
+    IntervalClass,
+    fourier,
+    locrian,
     Edo19,
     Interval,
     Ji5,
@@ -173,3 +183,66 @@ def test_equal_values_hash_equal() -> None:
         shape = r.choice(SHAPES)
         assert len({p + shape, p + shape}) == 1
         assert len({(p + shape).notes, PitchClassSet(list((p + shape).notes))}) == 1
+
+
+def test_plr_and_t_i_are_dual_on_the_24_triads() -> None:
+    """On the major and minor triads of Edo12, P, L and R generate a dihedral group of order 24
+    that acts simply transitively and commutes with every transposition and reflection."""
+    steps = [IntervalClass(k, Edo12) for k in range(12)]
+    notes = [PitchClass(k, Edo12) for k in range(12)]
+    major12 = ChordShape([steps[0], steps[4], steps[7]])
+    minor12 = ChordShape([steps[0], steps[3], steps[7]])
+    moves = ChordMove.neo_riemannian(major12, minor12)
+    triads = [(n + shape).notes for n in notes for shape in (major12, minor12)]
+    index = {t: k for k, t in enumerate(triads)}
+    assert len(index) == 24
+
+    def permutation(f: Callable[[PitchClassSet[Edo12]], PitchClassSet[Edo12]]) -> tuple[int, ...]:
+        return tuple(index[f(t)] for t in triads)
+
+    def compose(a: tuple[int, ...], b: tuple[int, ...]) -> tuple[int, ...]:
+        return tuple(a[b[k]] for k in range(24))
+
+    identity = tuple(range(24))
+    generators = [permutation(m) for m in moves]
+    group, frontier = {identity}, [identity]
+    while frontier:
+        found = [compose(g, h) for h in frontier for g in generators]
+        frontier = [x for x in found if x not in group]
+        group.update(frontier)
+    assert len(group) == 24
+    assert all(g[k] != k for g in group - {identity} for k in range(24))
+    affine = [permutation(AffineMap.transposition(s)) for s in steps]
+    affine += [permutation(AffineMap.reflection(notes[0], n)) for n in notes]
+    assert len(set(affine)) == 24
+    assert all(compose(a, g) == compose(g, a) for a in affine for g in group)
+
+
+def test_fourier_magnitudes() -> None:
+    """|F(k)|^2 is the transform of the interval function; among seven-note sets of Edo12 the
+    twelve diatonic collections, and only they, reach |F(5)| = 2 + sqrt(3); maximally even sets
+    of seven in twelve run locrian to lydian."""
+    notes = [PitchClass(k, Edo12) for k in range(12)]
+    r = random.Random(7)
+    for _ in range(100):
+        members = r.sample(range(12), r.randint(1, 9))
+        magnitudes = [c.magnitude for c in fourier(PitchClassSet([notes[a] for a in members]))]
+        for k, magnitude in enumerate(magnitudes):
+            transform = sum(
+                cmath.exp(-2j * math.pi * k * (a - b) / 12) for a in members for b in members
+            )
+            assert abs(magnitude**2 - transform) < 1e-9
+    peak = 2 + math.sqrt(3)
+    reaching = [
+        members
+        for members in itertools.combinations(range(12), 7)
+        if abs(fourier(PitchClassSet([notes[a] for a in members]))[5].magnitude - peak) < 1e-9
+    ]
+    diatonic = PitchClassSet.maximally_even(7, 5, Edo12)
+    assert {PitchClassSet([notes[a] for a in m]) for m in reaching} == {
+        diatonic + IntervalClass(t, Edo12) for t in range(12)
+    }
+    modes = [locrian, phrygian, aeolian, dorian, mixolydian, ionian, lydian]
+    to_twelve = Temperament.note_names_to(Edo12, 7)
+    for m, mode in enumerate(modes):
+        assert PitchClassSet.maximally_even(7, m, Edo12) == to_twelve((C + mode).collection)

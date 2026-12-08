@@ -153,8 +153,7 @@ work in the equal divisions.
 
 ## Building and testing
 
-The package builds with maturin in a uv environment, with Python 3.14 and Rust (from Homebrew's
-rustup here, so put `/opt/homebrew/opt/rustup/bin` on PATH):
+The package builds with maturin in a uv environment, with Python 3.14 and a stable Rust toolchain:
 
 ```bash
 uv venv .env --python 3.14
