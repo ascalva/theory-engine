@@ -1,13 +1,13 @@
 //! Symmetry: the transpositions and reflections that fix a chord, and normal forms. Candidates come
 //! from the chord itself, so this works in any system, finite or not.
 
-use crate::chord::Chord;
+use crate::chord::PitchClassSet;
 use crate::pitch::{IntervalClass, PitchClass};
 use crate::system::System;
 use crate::transform::{AffineMap, Apply, reflection, transposition};
 
 /// The transpositions that map the chord onto itself, the zero interval included.
-pub fn transpositions_fixing<S: System>(c: &Chord<S>) -> Vec<IntervalClass<S>> {
+pub fn transpositions_fixing<S: System>(c: &PitchClassSet<S>) -> Vec<IntervalClass<S>> {
     let Some(&p0) = c.iter().next() else {
         return vec![IntervalClass::zero()];
     };
@@ -19,7 +19,7 @@ pub fn transpositions_fixing<S: System>(c: &Chord<S>) -> Vec<IntervalClass<S>> {
 
 /// The reflections (set-theory inversions) that map the chord onto itself. Each one sends the
 /// first note to some note of the chord.
-pub fn reflections_fixing<S: System>(c: &Chord<S>) -> Vec<AffineMap<S>> {
+pub fn reflections_fixing<S: System>(c: &PitchClassSet<S>) -> Vec<AffineMap<S>> {
     let Some(&p0) = c.iter().next() else {
         return vec![];
     };
@@ -34,7 +34,7 @@ pub fn reflections_fixing<S: System>(c: &Chord<S>) -> Vec<AffineMap<S>> {
 }
 
 /// Every transposition and reflection that fixes the chord.
-pub fn stabilizer<S: System>(c: &Chord<S>) -> Vec<AffineMap<S>> {
+pub fn stabilizer<S: System>(c: &PitchClassSet<S>) -> Vec<AffineMap<S>> {
     let mut out: Vec<AffineMap<S>> = transpositions_fixing(c)
         .into_iter()
         .map(transposition)
@@ -44,7 +44,7 @@ pub fn stabilizer<S: System>(c: &Chord<S>) -> Vec<AffineMap<S>> {
 }
 
 /// True when some nonzero transposition fixes the chord (a mode of limited transposition).
-pub fn is_transpositionally_symmetric<S: System>(c: &Chord<S>) -> bool {
+pub fn is_transpositionally_symmetric<S: System>(c: &PitchClassSet<S>) -> bool {
     transpositions_fixing(c).len() > 1
 }
 
@@ -59,9 +59,9 @@ pub enum Equivalence {
 
 /// A canonical member of the chord's class under the given equivalence: of the copies that put one
 /// of their notes on the origin, the least in coordinate order.
-pub fn normal_form<S: System>(c: &Chord<S>, equivalence: Equivalence) -> Chord<S> {
+pub fn normal_form<S: System>(c: &PitchClassSet<S>, equivalence: Equivalence) -> PitchClassSet<S> {
     let origin = PitchClass::<S>::origin();
-    let mut candidates: Vec<Chord<S>> = c.iter().map(|&q| c + (origin - q)).collect();
+    let mut candidates: Vec<PitchClassSet<S>> = c.iter().map(|&q| c + (origin - q)).collect();
     if equivalence == Equivalence::TranspositionAndReflection {
         let mirrored = reflection(origin, origin).apply(c);
         candidates.extend(mirrored.iter().map(|&q| &mirrored + (origin - q)));

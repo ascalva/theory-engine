@@ -1,6 +1,6 @@
 //! Temperaments: homomorphisms between systems, given by integer matrices.
 
-use crate::chord::Chord;
+use crate::chord::{Chord, ChordShape, PitchClassSet};
 use crate::error::Error;
 use crate::lattice::IntegerMatrix;
 use crate::pitch::{Interval, IntervalClass, Pitch, PitchClass};
@@ -114,10 +114,18 @@ impl<A: System, B: System> Apply<PitchClass<A>> for Temperament<A, B> {
         PitchClass::from_vector(self.m.apply(&p.vector()))
     }
 }
+impl<A: System, B: System> Apply<&PitchClassSet<A>> for Temperament<A, B> {
+    type Output = PitchClassSet<B>;
+    fn apply(&self, c: &PitchClassSet<A>) -> PitchClassSet<B> {
+        c.iter().map(|&p| self.apply(p)).collect()
+    }
+}
 impl<A: System, B: System> Apply<&Chord<A>> for Temperament<A, B> {
     type Output = Chord<B>;
+    /// The root and every interval of the shape, mapped.
     fn apply(&self, c: &Chord<A>) -> Chord<B> {
-        c.iter().map(|&p| self.apply(p)).collect()
+        let shape = ChordShape::from_intervals(c.shape().tones().iter().map(|&t| self.apply(t)));
+        Chord::new(self.apply(c.root()), shape)
     }
 }
 impl<A: System, B: System> Apply<&Scale<A>> for Temperament<A, B> {

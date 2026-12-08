@@ -4,7 +4,8 @@
 use theory_engine::geometry::maximally_even_set;
 use theory_engine::prelude::*;
 use theory_engine::vocab::note_names::{
-    chords::*, intervals::*, modes::*, neo_riemannian_moves, notes::*, step_shapes::*,
+    chord_readings, chords::*, intervals::*, modes::*, neo_riemannian_moves, notes::*,
+    step_shapes::*,
 };
 
 fn degree(ordinal: i64) -> ScaleDegree {
@@ -52,11 +53,27 @@ fn chords_and_names() {
     assert_eq!(s(C + major_triad()), "C");
     assert_eq!(s((C + major_triad()) | B), "Cmaj7");
     assert_eq!(s(G + dominant_seventh()), "G7");
-    assert_eq!(C + major_sixth(), A + minor_seventh());
-    assert_eq!(s(C + major_sixth()), "Am7/C6");
-    assert_eq!(format!("{:#}", C + major_sixth()), "{C E G A}");
+    // C6 and Am7: different chords (different roots) with the same notes.
+    assert_ne!(C + major_sixth(), A + minor_seventh());
+    assert_eq!(
+        (C + major_sixth()).pitch_class_set(),
+        (A + minor_seventh()).pitch_class_set()
+    );
+    assert_eq!(s(C + major_sixth()), "C6");
+    assert_eq!(s((C + major_sixth()).pitch_class_set()), "Am7/C6");
+    assert_eq!(
+        format!("{:#}", (C + major_sixth()).pitch_class_set()),
+        "{C E G A}"
+    );
+    assert_eq!(
+        chord_readings(&(C + major_sixth()).pitch_class_set()),
+        vec![A + minor_seventh(), C + major_sixth()]
+    );
     assert_eq!(s(&(C + major_triad()) & &(A + minor_triad())), "{C E}");
-    assert_eq!(s((C + dominant_seventh()) - G), "{C E B♭}");
+    assert_eq!(
+        s(((C + dominant_seventh()) - G).pitch_class_set()),
+        "{C E B♭}"
+    );
 }
 
 #[test]
@@ -70,8 +87,8 @@ fn degrees_numerals_and_scales() {
     );
     assert_eq!(cmaj.apply(degree(7) + triad()), B + diminished_triad());
     assert_eq!(
-        cmaj.apply(degree(2) + quartal_triad()),
-        Chord::from_notes([D, G, C])
+        cmaj.apply(degree(2) + quartal_triad()).pitch_class_set(),
+        PitchClassSet::from_notes([D, G, C])
     );
     assert_eq!((degree(2) + triad()) + 3, degree(5) + triad());
     assert_eq!(s((C + aeolian()).apply(degree(6) + triad())), "A♭");
@@ -99,9 +116,11 @@ fn degrees_numerals_and_scales() {
         (C + aeolian()).roman_numeral_of(&(A_FLAT + major_triad()), &[triad()]),
         Some(degree(6) + triad())
     );
-    // Same numeral, a five-note scale: steps (0, 2, 4) on I of C major pentatonic are C E A, an A
-    // minor triad.
-    assert_eq!(s((C + major_pentatonic()).apply(degree(1) + triad())), "Am");
+    // Same numeral, a five-note scale: steps (0, 2, 4) on I of C major pentatonic are C E A. The
+    // numeral roots the chord on C; its notes read as A minor.
+    let pentatonic_triad = (C + major_pentatonic()).apply(degree(1) + triad());
+    assert_eq!(pentatonic_triad.root(), C);
+    assert_eq!(s(pentatonic_triad.pitch_class_set()), "Am");
 }
 
 #[test]
@@ -202,27 +221,37 @@ fn transformations() {
         A_FLAT + major_triad()
     );
     assert_eq!(
-        s(reflection(C, G).apply(&(G + dominant_seventh()))),
+        s(reflection(C, G).apply(&(G + dominant_seventh()).pitch_class_set())),
         "Dø7/Fm6"
     );
-    assert_eq!(reflection(C, G).apply(&c), C + minor_triad());
+    // On a rooted chord the root follows the map, so the mirrored C major is rooted on G (its dual
+    // root); reading its notes gives the conventional name.
+    let mirrored = reflection(C, G).apply(&c);
+    assert_eq!(mirrored.root(), G);
+    assert_eq!(
+        chord_readings(&mirrored.pitch_class_set()),
+        vec![C + minor_triad()]
+    );
     assert_eq!(s(reflection(C, G).apply(&(C + ionian()))), "G phrygian");
     assert_eq!(
-        tone_roles(&(C + minor_triad()), &major_triad()).unwrap(),
+        tone_roles(&(C + minor_triad()).pitch_class_set(), &major_triad()).unwrap(),
         vec![G, E_FLAT, C]
     );
     assert_eq!(
-        tone_roles(&(C + augmented_triad()), &augmented_triad()),
+        tone_roles(
+            &(C + augmented_triad()).pitch_class_set(),
+            &augmented_triad()
+        ),
         Err(Error::AmbiguousRoles)
     );
     assert_eq!(
-        tone_roles(&(C + suspended_fourth()), &major_triad()),
+        tone_roles(&(C + suspended_fourth()).pitch_class_set(), &major_triad()),
         Err(Error::NotInGenus)
     );
     // The seventh-chord family from the same definition.
     assert_eq!(
         s(contextual_reflection(0, 2, &dominant_seventh())
-            .apply(&(C + dominant_seventh()))
+            .apply(&(C + dominant_seventh()).pitch_class_set())
             .unwrap()),
         "Aø7/Cm6"
     );
@@ -247,9 +276,11 @@ fn the_hexatonic_cycle_closes_only_when_tempered() {
     assert_ne!(chain[3], chain[0]);
     assert_eq!(tet.apply(&chain[3]), tet.apply(&chain[0]));
     // The augmented triad: no transposition symmetry with note names, two in 12-TET.
-    assert!(!is_transpositionally_symmetric(&(C + augmented_triad())));
+    assert!(!is_transpositionally_symmetric(
+        &(C + augmented_triad()).pitch_class_set()
+    ));
     assert_eq!(
-        transpositions_fixing(&tet.apply(&(C + augmented_triad()))).len(),
+        transpositions_fixing(&tet.apply(&(C + augmented_triad()).pitch_class_set())).len(),
         3
     );
 }
@@ -307,7 +338,10 @@ fn just_intonation_shows_what_tempering_hides() {
         parallel: p,
         leading_tone_exchange: l,
         ..
-    } = neo_riemannian(&tri);
+    } = neo_riemannian(
+        &tri,
+        &ChordShape::from_intervals([ji("1"), ji("6/5"), ji("3/2")]),
+    );
     let lp = l * p;
     let start = o + &tri;
     let mut x = start.clone();
@@ -320,8 +354,8 @@ fn just_intonation_shows_what_tempering_hides() {
     // Voice leading is measured in the tuning: G to A is 10/9 inside a just C → Am.
     let am = (o + ji("5/3")) + &ChordShape::from_intervals([ji("1"), ji("6/5"), ji("3/2")]);
     let vl = minimal_voice_leading(
-        &start,
-        &am,
+        &start.pitch_class_set(),
+        &am.pitch_class_set(),
         &LinearTuning::<JustIntonation<3>>::just_intonation(),
     )
     .unwrap();
@@ -350,7 +384,7 @@ fn equal_divisions() {
     // The tresillo is the maximally even 3 of 8.
     assert_eq!(
         maximally_even_set::<8>(3, 2),
-        Chord::from_notes([0, 3, 6].map(|k| PitchClass::from_coordinates(&[k])))
+        PitchClassSet::from_notes([0, 3, 6].map(|k| PitchClass::from_coordinates(&[k])))
     );
     // Fourier: diatonic sets have the largest fifth component; symmetric sets have none.
     let diatonic = maximally_even_set::<12>(7, 5);
@@ -359,12 +393,12 @@ fn equal_divisions() {
     assert!(fourier_coefficients(&whole_tone)[5].magnitude < 1e-9);
     // ×7 turns the chromatic circle into the circle of fifths; ×3 is not a bijection.
     let times7 = AffineMap::<EqualDivision<12>>::multiplication(7).unwrap();
-    let cluster = Chord::from_notes(
+    let cluster = PitchClassSet::from_notes(
         [0, 1, 2].map(|k| PitchClass::<EqualDivision<12>>::from_coordinates(&[k])),
     );
     assert_eq!(
         times7.apply(&cluster),
-        Chord::from_notes([0, 7, 2].map(|k| PitchClass::from_coordinates(&[k])))
+        PitchClassSet::from_notes([0, 7, 2].map(|k| PitchClass::from_coordinates(&[k])))
     );
     assert!(AffineMap::<EqualDivision<12>>::multiplication(3).is_err());
     // Bohlen–Pierce is EqualDivision<13> with a tritave tuning.
@@ -384,4 +418,69 @@ fn tunings() {
         .with_class_at(E, 390.0);
     assert!((well.pitch_cents(&pitch("E5")) - (390.0 + 6000.0)).abs() < 1e-9);
     assert!((well.pitch_cents(&pitch("G5")) - 6700.0).abs() < 1e-9);
+}
+
+#[test]
+fn inversions_are_one_chord_over_different_basses() {
+    let c = C + major_triad();
+    let [root_position, first, second] = [0, 1, 2].map(|k| c.inversion(k).unwrap());
+    assert_eq!(
+        (s(&root_position), s(&first), s(&second)),
+        ("C".into(), "C/E".into(), "C/G".into())
+    );
+    assert!(root_position != first && first != second);
+    assert_eq!((first.chord(), second.chord()), (&c, &c));
+    assert_eq!(first.pitch_class_set(), c.pitch_class_set());
+    assert_eq!((first.inversion(), second.inversion()), (Some(1), Some(2)));
+    let slash = c.over(D);
+    assert_eq!((s(&slash), slash.inversion()), ("C/D".into(), None));
+    // C6 over A and Am7: one set, one bass, two roots.
+    let c6_over_a = (C + major_sixth()).over(A);
+    let am7 = (A + minor_seventh()).inversion(0).unwrap();
+    assert_eq!(c6_over_a.pitch_class_set(), am7.pitch_class_set());
+    assert_eq!(c6_over_a.bass(), am7.bass());
+    assert_ne!(c6_over_a.chord(), am7.chord());
+    assert_eq!(c6_over_a.inversion(), Some(3));
+    assert_eq!(s(&c6_over_a), "C6/A");
+}
+
+#[test]
+fn global_and_contextual_descriptions_of_one_motion() {
+    let pc = |k: i64| PitchClass::<EqualDivision<12>>::from_coordinates(&[k]);
+    let shape = |ks: [i64; 3]| {
+        ChordShape::<EqualDivision<12>>::from_intervals(
+            ks.map(|k| Interval::from_coordinates(&[k])),
+        )
+    };
+    let (major, minor) = (shape([0, 4, 7]), shape([0, 3, 7]));
+    let moves = neo_riemannian(&major, &minor);
+    let generators = [moves.parallel, moves.leading_tone_exchange, moves.relative];
+    let c = (pc(0) + &major).pitch_class_set();
+    let e_minor = (pc(4) + &minor).pitch_class_set();
+    // Contextually one leading-tone exchange; globally the reflection that swaps E and G.
+    assert_eq!(
+        shortest_move_sequence(&c, &e_minor, &generators, 6),
+        Some(vec![1])
+    );
+    assert_eq!(
+        affine_maps_between(&c, &e_minor),
+        vec![reflection(pc(4), pc(7))]
+    );
+    // Every triad is reachable; each path found arrives, and one global map fits each pair.
+    for root in 0..12 {
+        for quality in [&major, &minor] {
+            let target = (pc(root) + quality).pitch_class_set();
+            let path = shortest_move_sequence(&c, &target, &generators, 8).expect("reachable");
+            let end = path
+                .iter()
+                .fold(c.clone(), |x, &k| generators[k].apply(&x).unwrap());
+            assert_eq!(end, target);
+            assert_eq!(affine_maps_between(&c, &target).len(), 1);
+        }
+    }
+    let a_flat = (pc(8) + &major).pitch_class_set();
+    assert_eq!(
+        shortest_move_sequence(&c, &a_flat, &generators, 6).map(|p| p.len()),
+        Some(2)
+    );
 }
