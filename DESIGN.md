@@ -14,7 +14,7 @@ tertian chords or letter names. Those come from systems and vocabularies built o
 
 ## Decisions so far
 
-From the owner:
+Requirements:
 
 - A generalized theory engine first. The chord instrument that started this comes later and uses it.
 - Objects and operators that form an algebra, typed so that musical nonsense does not compile.
@@ -33,13 +33,12 @@ From the owner:
   notes in a given key, and a root outside the key is read as a modulation or another change of
   context that lets the chord exist.
 - A chord can move from one key to another, and it identifies which of its notes are in the key
-  and which are not ("the chord should be able to self identify the notes in key and not in key in
-  its metadata").
+  and which are not.
 - The live app sits in the middle of a session: the controller's MIDI goes through it, and its MIDI
   goes on to the DAW or instrument.
-- The Python interface is built now, and it "should be object oriented and well typed".
+- The Python interface is object oriented and typed.
 
-Proposals (defaults until the owner says otherwise):
+Choices (defaults, open to change):
 
 - Work is committed to main in small steps, each with passing tests.
 - No dependencies in the core crate; the live app is a separate crate (`live/`) with midir and
@@ -377,8 +376,8 @@ The DAW should take its input from "theory-engine" and not from the controller, 
 ## Python interface
 
 The `theory` package in `python/` (PyO3 0.30 and maturin, Python 3.14). It is object oriented and
-typed, as the owner asked, and it renames and parses without reimplementing: every method calls
-the Rust operation of the same meaning.
+typed, and it renames and parses without reimplementing: every method calls the Rust operation of
+the same meaning.
 
 - Values are generic in their system, as in Rust. `Pitch[NoteNames]` is `Pitch<NoteNames>`. Each
   Python class holds an enum with one variant per system and matches on it to reach the concrete
@@ -420,9 +419,8 @@ the Rust operation of the same meaning.
 
 Recorded so the core leaves room for them. None of these is built yet.
 
-- Measures: roughness and harmonicity from a tuning and a timbre (pm-engine's modal tables can supply
-  partials), stability ladders, attraction, motion, distance from home, expectedness from a corpus,
-  phrase structure.
+- Measures: roughness and harmonicity from a tuning and a timbre (a set of partials), stability
+  ladders, attraction, motion, distance from home, expectedness from a corpus, phrase structure.
 - Lenses: a theory as data (contexts, allowed moves, constraints, weights), written by hand or
   fitted to a corpus.
 - Writing-mode solvers: spell, analyze, harmonize, reharmonize, voice, check counterpoint, generate
@@ -471,6 +469,6 @@ notes (`{:#}`). The prelude holds the core; vocabularies are imported on purpose
 
 1. The project name; theory-engine is a placeholder.
 2. The Python names: built from the proposal with the three changes listed there, and not yet
-   reviewed by the owner.
+   reviewed.
 3. Live details: whether common tones should hold instead of restriking, MPE output for microtonal
    systems, and noticing a controller plugged in after the app starts.
