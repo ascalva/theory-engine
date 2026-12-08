@@ -3,6 +3,7 @@
 //! imported on purpose.
 
 pub use crate::chord::{Chord, ChordShape, Collection, PitchClassSet, SlashChord, readings_of};
+pub use crate::chord_in_key::{ChordInKey, ToneInKey, place_in_key};
 pub use crate::context::{ChordRequest, ContextChange, ContextPolicy, Placement, place_chord};
 pub use crate::error::Error;
 pub use crate::geometry::{

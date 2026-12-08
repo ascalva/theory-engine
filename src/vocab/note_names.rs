@@ -3,10 +3,13 @@
 //! data built on it. A music-friendly layer (short names like M3 or I–VII) belongs to the Python
 //! interface, not here.
 
-use crate::chord::{Chord, ChordShape, PitchClassSet, readings_of};
+use crate::chord::{Chord, ChordShape, PitchClassSet, SlashChord, readings_of};
+use crate::chord_in_key::{ChordInKey, ToneInKey};
 use crate::context::ContextPolicy;
+use crate::error::Error;
 use crate::lattice::LatticeVector;
 use crate::midi::MidiMapping;
+use crate::pitch::IntervalClass;
 use crate::pitch::Pitch;
 use crate::pitch::PitchClass;
 use crate::scale::{Scale, ScaleDegree};
@@ -523,4 +526,147 @@ pub fn standard_context_policy() -> ContextPolicy<NoteNames> {
         note_outside_key: 3.0,
         note_changed: 0.25,
     }
+}
+
+/// Accidentals for an alteration that keeps the letter (♭, ♯, ♭♭); any other alteration prints as
+/// an interval.
+pub fn alteration_text(alteration: IntervalClass<NoteNames>) -> String {
+    let fifths = alteration.vector().coordinate(0);
+    if fifths % 7 != 0 {
+        return alteration.to_string();
+    }
+    let n = fifths / 7;
+    if n >= 0 {
+        "♯".repeat(n as usize)
+    } else {
+        "♭".repeat((-n) as usize)
+    }
+}
+
+/// A tone's degree as musicians write it: 3, ♭6, ♯4.
+pub fn degree_text(tone: &ToneInKey<NoteNames>) -> String {
+    format!(
+        "{}{}",
+        alteration_text(tone.alteration),
+        tone.degree.index() + 1
+    )
+}
+
+/// The Roman numeral of a chord in a key as musicians write it: ii, V7, ♭VI, ♯iv°, viiø7. The case
+/// follows the third (lower case for minor and diminished qualities); a quality the vocabulary does
+/// not name prints its intervals.
+pub fn roman_numeral_text(chord: &ChordInKey<NoteNames>) -> String {
+    let root = chord.root();
+    let accidentals = alteration_text(root.alteration);
+    let roman = root.degree.to_string();
+    let set = chord.chord().pitch_class_set();
+    let quality = named_qualities()
+        .into_iter()
+        .find(|(_, q)| (chord.chord().root() + q).pitch_class_set() == set)
+        .map(|(suffix, _)| suffix);
+    let (lower, suffix) = match quality {
+        Some("") => (false, ""),
+        Some("m") => (true, ""),
+        Some("dim") => (true, "°"),
+        Some("+") => (false, "+"),
+        Some("7") => (false, "7"),
+        Some("maj7") => (false, "maj7"),
+        Some("m7") => (true, "7"),
+        Some("ø7") => (true, "ø7"),
+        Some("o7") => (true, "°7"),
+        Some("m(maj7)") => (true, "(maj7)"),
+        Some("6") => (false, "6"),
+        Some("m6") => (true, "6"),
+        Some("9") => (false, "9"),
+        Some("maj9") => (false, "maj9"),
+        Some("m9") => (true, "9"),
+        Some(other) => (false, other),
+        None => return format!("{accidentals}{roman}{}", chord.chord().shape()),
+    };
+    let roman = if lower { roman.to_lowercase() } else { roman };
+    format!("{accidentals}{roman}{suffix}")
+}
+
+/// Split a note name off the front of `text` (a letter and its accidentals).
+fn split_note(text: &str) -> Option<(PitchClass<NoteNames>, &str)> {
+    let first = text.chars().next()?;
+    if !('A'..='G').contains(&first) {
+        return None;
+    }
+    let end = text
+        .char_indices()
+        .skip(1)
+        .find(|&(_, c)| !matches!(c, '#' | '♯' | 'b' | '♭' | 'x' | '𝄪' | '𝄫'))
+        .map_or(text.len(), |(i, _)| i);
+    let note = text[..end].parse::<PitchClass<NoteNames>>().ok()?;
+    Some((note, &text[end..]))
+}
+
+fn canonical_suffix(suffix: &str) -> &str {
+    match suffix {
+        "maj" | "M" | "major" => "",
+        "min" | "-" | "minor" => "m",
+        "°" | "o" | "dim" => "dim",
+        "aug" | "+" => "+",
+        "dom7" | "7" => "7",
+        "M7" | "Δ" | "Δ7" | "maj7" => "maj7",
+        "min7" | "-7" | "m7" => "m7",
+        "m7b5" | "m7♭5" | "ø" | "ø7" => "ø7",
+        "dim7" | "°7" | "o7" => "o7",
+        "mM7" | "mmaj7" | "m(maj7)" => "m(maj7)",
+        "sus" | "sus4" => "sus4",
+        other => other,
+    }
+}
+
+/// A chord from its symbol: Am7, C, F♯m, B♭maj7, Cø7 (or Cm7b5), Co7 (or Cdim7), C+ (or Caug).
+pub fn parse_chord_symbol(text: &str) -> Result<Chord<NoteNames>, Error> {
+    let fail = || Error::Parse {
+        what: "a chord symbol",
+        input: text.to_string(),
+    };
+    let (root, rest) = split_note(text.trim()).ok_or_else(fail)?;
+    let suffix = canonical_suffix(rest.trim());
+    named_qualities()
+        .into_iter()
+        .find(|(s, _)| *s == suffix)
+        .map(|(_, quality)| root + quality)
+        .ok_or_else(fail)
+}
+
+/// A chord over a bass: C/E, Am7/G. Without a slash, the chord over its root.
+pub fn parse_slash_chord(text: &str) -> Result<SlashChord<NoteNames>, Error> {
+    match text.rsplit_once('/') {
+        Some((chord, bass)) => {
+            let bass = bass.trim().parse::<PitchClass<NoteNames>>()?;
+            Ok(parse_chord_symbol(chord)?.over(bass))
+        }
+        None => {
+            let chord = parse_chord_symbol(text)?;
+            Ok(chord.over(chord.root()))
+        }
+    }
+}
+
+/// A scale from its name: "C ionian", "C major", "A minor", "D dorian", "E♭ harmonic minor".
+pub fn parse_scale(text: &str) -> Result<Scale<NoteNames>, Error> {
+    let fail = || Error::Parse {
+        what: "a scale name",
+        input: text.to_string(),
+    };
+    let (tonic, mode) = text
+        .trim()
+        .split_once(char::is_whitespace)
+        .ok_or_else(fail)?;
+    let tonic = tonic.parse::<PitchClass<NoteNames>>()?;
+    let wanted = match mode.trim().to_lowercase().as_str() {
+        "major" => String::from("ionian"),
+        "minor" | "natural minor" => String::from("aeolian"),
+        other => other.to_string(),
+    };
+    modes::all()
+        .into_iter()
+        .find(|(name, _)| *name == wanted)
+        .map(|(_, m)| tonic + &m)
+        .ok_or_else(fail)
 }

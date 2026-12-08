@@ -10,9 +10,9 @@ use std::time::Duration;
 fn main() -> Result<(), Box<dyn Error>> {
     // A process keeps the port list it saw when it first opened MIDI (the list refreshes only on
     // an event loop), so give theory-live a moment to create its ports before opening any.
-    sleep(Duration::from_millis(1000));
+    sleep(Duration::from_millis(2000));
     let mut midi_in = MidiInput::new("smoke")?;
-    midi_in.ignore(Ignore::All);
+    midi_in.ignore(Ignore::None);
     let source = midi_in
         .ports()
         .into_iter()
@@ -39,12 +39,13 @@ fn main() -> Result<(), Box<dyn Error>> {
         .connect(&destination, "smoke-out")
         .map_err(|e| e.to_string())?;
 
-    for note in [62u8, 63, 64] {
-        keys.send(&[0x90, note, 100])?;
+    for (channel, note) in [(0u8, 62u8), (0, 63), (2, 64)] {
+        keys.send(&[0x90 | channel, note, 100])?;
         sleep(Duration::from_millis(150));
-        keys.send(&[0x80, note, 0])?;
+        keys.send(&[0x80 | channel, note, 0])?;
         sleep(Duration::from_millis(150));
     }
+    keys.send(&[0xF8])?; // a clock tick passes through
     keys.send(&[0xB0, 64, 127])?; // a sustain pedal message passes through
     sleep(Duration::from_millis(300));
     for m in received.lock().unwrap().iter() {
