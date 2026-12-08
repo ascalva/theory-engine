@@ -1,0 +1,29 @@
+[build-system]
+requires = ["maturin>=1.16,<2"]
+build-backend = "maturin"
+
+[project]
+name = "theory-engine"
+version = "0.1.0"
+description = "Music theory as a typed algebra: the Python interface to theory-engine"
+requires-python = ">=3.14"
+readme = "README.md"
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Rust",
+    "Typing :: Typed",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "mypy>=1.15"]
+
+[tool.maturin]
+module-name = "theory._native"
+python-packages = ["theory"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests", "README.md"]
+addopts = "--doctest-glob=README.md"
+
+[tool.mypy]
+strict = true

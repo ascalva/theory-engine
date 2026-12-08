@@ -42,6 +42,16 @@ impl<S: System, T: Tuning<S>> MidiMapping<S, T> {
         &self.tuning
     }
 
+    /// The pitch tied to a note number.
+    pub fn reference_pitch(&self) -> Pitch<S> {
+        self.reference_pitch
+    }
+
+    /// The note number of the reference pitch.
+    pub fn reference_number(&self) -> u8 {
+        self.reference_number
+    }
+
     /// The note number of a pitch, with the bend that tunes it. Fails outside 0 to 127.
     pub fn note(&self, pitch: &Pitch<S>) -> Result<MidiNote, Error> {
         let semitones = (self.tuning.pitch_cents(pitch)
