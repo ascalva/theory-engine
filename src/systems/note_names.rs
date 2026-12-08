@@ -257,6 +257,10 @@ impl System for NoteNames {
         crate::vocab::note_names::chord_symbols_of(notes)
     }
 
+    fn rooted_chord_symbol(root: &LatticeVector, notes: &[LatticeVector]) -> Option<String> {
+        crate::vocab::note_names::rooted_chord_symbol_of(root, notes)
+    }
+
     fn mode_name(intervals: &[LatticeVector]) -> Option<String> {
         crate::vocab::note_names::mode_name_of(intervals)
     }

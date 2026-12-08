@@ -1,7 +1,7 @@
 //! Maps: the `Apply` trait, affine maps on pitch classes (transpositions, reflections,
 //! multiplications), and contextual moves whose action depends on the chord.
 
-use crate::chord::{Chord, ChordShape};
+use crate::chord::{Chord, ChordShape, PitchClassSet, SlashChord, readings_of};
 use crate::error::Error;
 use crate::lattice::{IntegerMatrix, LatticeVector};
 use crate::pitch::{IntervalClass, PitchClass};
@@ -158,16 +158,38 @@ impl<S: System> Apply<PitchClass<S>> for AffineMap<S> {
         PitchClass::raw(self.map_vector(&p.vector()))
     }
 }
-impl<S: System> Apply<&Chord<S>> for AffineMap<S> {
-    type Output = Chord<S>;
-    fn apply(&self, c: &Chord<S>) -> Chord<S> {
-        c.iter().map(|&p| self.apply(p)).collect()
+impl<S: System> Apply<&PitchClassSet<S>> for AffineMap<S> {
+    type Output = PitchClassSet<S>;
+    fn apply(&self, c: &PitchClassSet<S>) -> PitchClassSet<S> {
+        c.map(|p| self.apply(p))
     }
 }
-impl<S: System> Apply<Chord<S>> for AffineMap<S> {
-    type Output = Chord<S>;
-    fn apply(&self, c: Chord<S>) -> Chord<S> {
+impl<S: System> Apply<PitchClassSet<S>> for AffineMap<S> {
+    type Output = PitchClassSet<S>;
+    fn apply(&self, c: PitchClassSet<S>) -> PitchClassSet<S> {
         self.apply(&c)
+    }
+}
+impl<S: System> Apply<&Chord<S>> for AffineMap<S> {
+    type Output = Chord<S>;
+    /// The root follows the map and the shape's intervals go through its linear part: a
+    /// transposition keeps the shape, a reflection mirrors it. A reflected major triad is rooted on
+    /// the image of its root (its dual root); re-read the notes with `readings_of` for the
+    /// conventional root.
+    fn apply(&self, c: &Chord<S>) -> Chord<S> {
+        let shape = ChordShape::from_intervals(
+            c.shape()
+                .tones()
+                .iter()
+                .map(|t| IntervalClass::from_vector(self.linear.apply(&t.vector()))),
+        );
+        Chord::new(self.apply(c.root()), shape)
+    }
+}
+impl<S: System> Apply<&SlashChord<S>> for AffineMap<S> {
+    type Output = SlashChord<S>;
+    fn apply(&self, c: &SlashChord<S>) -> SlashChord<S> {
+        self.apply(c.chord()).over(self.apply(c.bass()))
     }
 }
 impl<S: System> Apply<&Scale<S>> for AffineMap<S> {
@@ -216,24 +238,55 @@ pub fn reflection<S: System>(a: PitchClass<S>, b: PitchClass<S>) -> AffineMap<S>
     AffineMap::reflection(a, b)
 }
 
-type ChordMoveFn<S> = dyn Fn(&Chord<S>) -> Result<Chord<S>, Error> + Send + Sync;
+type SetMoveFn<S> = dyn Fn(&PitchClassSet<S>) -> Result<PitchClassSet<S>, Error> + Send + Sync;
+type RootedMoveFn<S> = dyn Fn(&Chord<S>) -> Result<Chord<S>, Error> + Send + Sync;
 
-/// A map on chords whose action may depend on the chord, and which can fail.
+/// A map whose action may depend on the chord, and which can fail. It acts on pitch-class sets and
+/// on rooted chords. A contextual move re-reads its result with a family of shapes (major and minor
+/// for P, L and R), which gives the result its root.
 #[derive(Clone)]
 pub struct ChordMove<S: System> {
     name: Arc<str>,
-    f: Arc<ChordMoveFn<S>>,
+    on_sets: Arc<SetMoveFn<S>>,
+    on_chords: Arc<RootedMoveFn<S>>,
 }
 
 impl<S: System> ChordMove<S> {
-    /// A move from a name and a function.
+    /// A move from its action on sets and its action on rooted chords.
     pub fn new(
         name: impl Into<String>,
-        f: impl Fn(&Chord<S>) -> Result<Chord<S>, Error> + Send + Sync + 'static,
+        on_sets: impl Fn(&PitchClassSet<S>) -> Result<PitchClassSet<S>, Error> + Send + Sync + 'static,
+        on_chords: impl Fn(&Chord<S>) -> Result<Chord<S>, Error> + Send + Sync + 'static,
     ) -> Self {
         ChordMove {
             name: Arc::from(name.into()),
-            f: Arc::new(f),
+            on_sets: Arc::new(on_sets),
+            on_chords: Arc::new(on_chords),
+        }
+    }
+
+    /// A move given by its action on sets. On a rooted chord it acts on the chord's notes and
+    /// re-reads the result with `family`, which must give exactly one reading.
+    pub fn rerooted_by(
+        name: impl Into<String>,
+        on_sets: impl Fn(&PitchClassSet<S>) -> Result<PitchClassSet<S>, Error> + Send + Sync + 'static,
+        family: Vec<ChordShape<S>>,
+    ) -> Self {
+        let on_sets: Arc<SetMoveFn<S>> = Arc::new(on_sets);
+        let sets = on_sets.clone();
+        let on_chords: Arc<RootedMoveFn<S>> = Arc::new(move |c: &Chord<S>| {
+            let image = sets(&c.pitch_class_set())?;
+            let mut readings = readings_of(&image, &family);
+            match readings.len() {
+                1 => Ok(readings.pop().expect("one reading")),
+                0 => Err(Error::NotInGenus),
+                _ => Err(Error::AmbiguousRoles),
+            }
+        });
+        ChordMove {
+            name: Arc::from(name.into()),
+            on_sets,
+            on_chords,
         }
     }
 
@@ -245,7 +298,11 @@ impl<S: System> ChordMove<S> {
 
 impl<S: System> From<AffineMap<S>> for ChordMove<S> {
     fn from(a: AffineMap<S>) -> ChordMove<S> {
-        ChordMove::new(format!("{a}"), move |c| Ok(a.apply(c)))
+        ChordMove::new(
+            format!("{a}"),
+            move |c: &PitchClassSet<S>| Ok(a.apply(c)),
+            move |c: &Chord<S>| Ok(a.apply(c)),
+        )
     }
 }
 
@@ -254,7 +311,13 @@ impl<S: System> Mul for ChordMove<S> {
     /// Composition: (f * g) applies g first, then f.
     fn mul(self, g: ChordMove<S>) -> ChordMove<S> {
         let name = format!("{} ∘ {}", self.name, g.name);
-        ChordMove::new(name, move |c| (self.f)(&(g.f)(c)?))
+        let (f_sets, g_sets) = (self.on_sets.clone(), g.on_sets.clone());
+        let (f_chords, g_chords) = (self.on_chords, g.on_chords);
+        ChordMove {
+            name: Arc::from(name),
+            on_sets: Arc::new(move |c: &PitchClassSet<S>| f_sets(&g_sets(c)?)),
+            on_chords: Arc::new(move |c: &Chord<S>| f_chords(&g_chords(c)?)),
+        }
     }
 }
 impl<S: System> Mul<AffineMap<S>> for ChordMove<S> {
@@ -270,16 +333,28 @@ impl<S: System> Mul<ChordMove<S>> for AffineMap<S> {
     }
 }
 
+impl<S: System> Apply<&PitchClassSet<S>> for ChordMove<S> {
+    type Output = Result<PitchClassSet<S>, Error>;
+    fn apply(&self, c: &PitchClassSet<S>) -> Result<PitchClassSet<S>, Error> {
+        (self.on_sets)(c)
+    }
+}
+impl<S: System> Apply<PitchClassSet<S>> for ChordMove<S> {
+    type Output = Result<PitchClassSet<S>, Error>;
+    fn apply(&self, c: PitchClassSet<S>) -> Result<PitchClassSet<S>, Error> {
+        (self.on_sets)(&c)
+    }
+}
 impl<S: System> Apply<&Chord<S>> for ChordMove<S> {
     type Output = Result<Chord<S>, Error>;
     fn apply(&self, c: &Chord<S>) -> Result<Chord<S>, Error> {
-        (self.f)(c)
+        (self.on_chords)(c)
     }
 }
 impl<S: System> Apply<Chord<S>> for ChordMove<S> {
     type Output = Result<Chord<S>, Error>;
     fn apply(&self, c: Chord<S>) -> Result<Chord<S>, Error> {
-        (self.f)(&c)
+        (self.on_chords)(&c)
     }
 }
 
@@ -294,11 +369,11 @@ impl<S: System> fmt::Display for ChordMove<S> {
     }
 }
 
-/// The tones of `chord` in the role order of `genus`: the single transposed or reflected copy of
-/// the genus that equals the chord. Fails when there is none, or more than one (a symmetric
-/// chord, whose roles are ambiguous).
+/// The tones of `set` in the role order of `genus`: the single transposed or reflected copy of the
+/// genus that equals the set. Fails when there is none, or more than one (a symmetric set, whose
+/// roles are ambiguous).
 pub fn tone_roles<S: System>(
-    chord: &Chord<S>,
+    set: &PitchClassSet<S>,
     genus: &ChordShape<S>,
 ) -> Result<Vec<PitchClass<S>>, Error> {
     let tones = genus.tones();
@@ -306,11 +381,11 @@ pub fn tone_roles<S: System>(
         return Err(Error::NotInGenus);
     };
     let mut found: Vec<Vec<PitchClass<S>>> = Vec::new();
-    for &q in chord {
+    for &q in set {
         let up: Vec<_> = tones.iter().map(|&t| (q - first) + t).collect();
         let down: Vec<_> = tones.iter().map(|&t| (q + first) - t).collect();
         for seq in [up, down] {
-            if !found.contains(&seq) && Chord::from_notes(seq.iter().copied()) == *chord {
+            if !found.contains(&seq) && PitchClassSet::from_notes(seq.iter().copied()) == *set {
                 found.push(seq);
             }
         }
@@ -323,18 +398,31 @@ pub fn tone_roles<S: System>(
 }
 
 /// The contextual reflection about the tones in roles i and j of `genus` (neo-Riemannian theory
-/// calls it a contextual inversion). With a major-triad genus, (0, 2) is parallel, (1, 2)
-/// leading-tone exchange and (0, 1) relative, in any system.
+/// calls it a contextual inversion). On rooted chords the result is re-read with the genus and its
+/// mirror image.
 pub fn contextual_reflection<S: System>(i: usize, j: usize, genus: &ChordShape<S>) -> ChordMove<S> {
+    contextual_reflection_rerooted_by(i, j, genus, vec![genus.clone(), genus.mirrored()])
+}
+
+fn contextual_reflection_rerooted_by<S: System>(
+    i: usize,
+    j: usize,
+    genus: &ChordShape<S>,
+    family: Vec<ChordShape<S>>,
+) -> ChordMove<S> {
     assert!(
         i < genus.len() && j < genus.len(),
-        "tone_roles {i} and {j} must be tones of the genus"
+        "roles {i} and {j} must be tones of the genus"
     );
     let g = genus.clone();
-    ChordMove::new(format!("contextual_reflection({i}, {j})"), move |c| {
-        let r = tone_roles(c, &g)?;
-        Ok(reflection(r[i], r[j]).apply(c))
-    })
+    ChordMove::rerooted_by(
+        format!("contextual_reflection({i}, {j})"),
+        move |c: &PitchClassSet<S>| {
+            let r = tone_roles(c, &g)?;
+            Ok(reflection(r[i], r[j]).apply(c))
+        },
+        family,
+    )
 }
 
 /// The neo-Riemannian moves on triads: each fixes two tones and moves the third.
@@ -349,13 +437,19 @@ pub struct NeoRiemannianMoves<S: System> {
 }
 
 /// The neo-Riemannian moves for a major-triad genus (root, third, fifth), in any system: contextual
-/// reflections about roles (0, 2), (1, 2) and (0, 1).
-pub fn neo_riemannian<S: System>(major_triad: &ChordShape<S>) -> NeoRiemannianMoves<S> {
+/// reflections about roles (0, 2), (1, 2) and (0, 1). On rooted chords the results are read as
+/// major or minor triads, so the parallel of C major is C minor rooted on C.
+pub fn neo_riemannian<S: System>(
+    major_triad: &ChordShape<S>,
+    minor_triad: &ChordShape<S>,
+) -> NeoRiemannianMoves<S> {
+    let family = vec![major_triad.clone(), minor_triad.clone()];
     let named = |i, j, name: &str| {
-        let k = contextual_reflection(i, j, major_triad);
+        let k = contextual_reflection_rerooted_by(i, j, major_triad, family.clone());
         ChordMove {
             name: Arc::from(name),
-            f: k.f,
+            on_sets: k.on_sets,
+            on_chords: k.on_chords,
         }
     };
     NeoRiemannianMoves {
@@ -363,4 +457,69 @@ pub fn neo_riemannian<S: System>(major_triad: &ChordShape<S>) -> NeoRiemannianMo
         leading_tone_exchange: named(1, 2, "leading_tone_exchange"),
         relative: named(0, 1, "relative"),
     }
+}
+
+/// Every transposition and reflection that sends `a` onto `b`. This is the global description of a
+/// motion; `shortest_move_sequence` gives the contextual one.
+pub fn affine_maps_between<S: System>(
+    a: &PitchClassSet<S>,
+    b: &PitchClassSet<S>,
+) -> Vec<AffineMap<S>> {
+    let Some(&p0) = a.iter().next() else {
+        return Vec::new();
+    };
+    let mut out: Vec<AffineMap<S>> = Vec::new();
+    for &q in b {
+        for f in [
+            AffineMap::transposition(q - p0),
+            AffineMap::reflection(p0, q),
+        ] {
+            if &f.apply(a) == b && !out.contains(&f) {
+                out.push(f);
+            }
+        }
+    }
+    out
+}
+
+/// The shortest sequence of moves (indices into `moves`, in the order applied) taking `start` to
+/// `target`, searched breadth-first up to `max_length` moves. It is a shortest path in the graph
+/// whose nodes are sets and whose edges are the moves; for P, L and R on triads that graph is the
+/// dual of the Tonnetz. None when no such sequence exists within the limit.
+pub fn shortest_move_sequence<S: System>(
+    start: &PitchClassSet<S>,
+    target: &PitchClassSet<S>,
+    moves: &[ChordMove<S>],
+    max_length: usize,
+) -> Option<Vec<usize>> {
+    use std::collections::{HashMap, VecDeque};
+    if start == target {
+        return Some(Vec::new());
+    }
+    let mut came_from: HashMap<PitchClassSet<S>, (PitchClassSet<S>, usize)> = HashMap::new();
+    let mut frontier = VecDeque::from([(start.clone(), 0usize)]);
+    while let Some((set, depth)) = frontier.pop_front() {
+        if depth == max_length {
+            continue;
+        }
+        for (k, m) in moves.iter().enumerate() {
+            let Ok(next) = m.apply(&set) else { continue };
+            if &next == start || came_from.contains_key(&next) {
+                continue;
+            }
+            came_from.insert(next.clone(), (set.clone(), k));
+            if &next == target {
+                let mut path = Vec::new();
+                let mut at = next;
+                while let Some((before, k)) = came_from.get(&at) {
+                    path.push(*k);
+                    at = before.clone();
+                }
+                path.reverse();
+                return Some(path);
+            }
+            frontier.push_back((next, depth + 1));
+        }
+    }
+    None
 }

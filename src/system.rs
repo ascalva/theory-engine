@@ -45,6 +45,10 @@ pub trait System: Copy + Eq + Ord + Hash + fmt::Debug + Default + Send + Sync + 
     fn chord_symbols(_notes: &[LatticeVector]) -> Vec<String> {
         Vec::new()
     }
+    /// The chord symbol for these notes read from this root, if the vocabulary has one.
+    fn rooted_chord_symbol(_root: &LatticeVector, _notes: &[LatticeVector]) -> Option<String> {
+        None
+    }
     /// A name for a mode (given by its intervals above the tonic), if the vocabulary has one.
     fn mode_name(_intervals: &[LatticeVector]) -> Option<String> {
         None

@@ -261,10 +261,14 @@ fn plr_laws<S: System>(genus: &ChordShape<S>, roots: &[PitchClass<S>], maps: &[A
         parallel: p,
         leading_tone_exchange: l,
         relative: r,
-    } = neo_riemannian(genus);
-    let triads: Vec<Chord<S>> = roots
+    } = neo_riemannian(genus, &genus.mirrored());
+    let triads: Vec<PitchClassSet<S>> = roots
         .iter()
-        .flat_map(|&x| [x + genus, reflection(x, x).apply(&(x + genus))])
+        .flat_map(|&x| {
+            let up = (x + genus).pitch_class_set();
+            let down = reflection(x, x).apply(&up);
+            [up, down]
+        })
         .collect();
     for c in &triads {
         for m in [&p, &l, &r] {
@@ -345,7 +349,7 @@ fn stabilizers_are_complete_and_normal_forms_invariant() {
         .collect();
     for _ in 0..CASES {
         let size = r.int(1, 8);
-        let c: Chord<EqualDivision<12>> = (0..size)
+        let c: PitchClassSet<EqualDivision<12>> = (0..size)
             .map(|_| PitchClass::from_coordinates(&[r.int(0, 11)]))
             .collect();
         let mut fixing: Vec<_> = all.iter().filter(|f| f.apply(&c) == c).copied().collect();
@@ -373,8 +377,9 @@ fn stabilizers_are_complete_and_normal_forms_invariant() {
 fn voice_leading_and_fourier_are_isometric() {
     let tet = LinearTuning::<NoteNames>::twelve_tone_equal_temperament();
     let mut r = Rng::new(15);
-    let chord =
-        |r: &mut Rng| -> Chord<NoteNames> { (0..r.int(2, 4)).map(|_| names_pc(r)).collect() };
+    let chord = |r: &mut Rng| -> PitchClassSet<NoteNames> {
+        (0..r.int(2, 4)).map(|_| names_pc(r)).collect()
+    };
     for _ in 0..300 {
         let (a, b) = (chord(&mut r), chord(&mut r));
         let f = if r.int(0, 1) == 0 {
@@ -389,7 +394,7 @@ fn voice_leading_and_fourier_are_isometric() {
         assert!((d1 - d2).abs() < 1e-6, "{a} → {b}: {d1} vs {d2} under {f}");
     }
     for _ in 0..CASES {
-        let c: Chord<EqualDivision<12>> = (0..r.int(1, 7))
+        let c: PitchClassSet<EqualDivision<12>> = (0..r.int(1, 7))
             .map(|_| PitchClass::from_coordinates(&[r.int(0, 11)]))
             .collect();
         let f = reflection(

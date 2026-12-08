@@ -1,7 +1,7 @@
 //! Geometric views: voice-leading distance under a tuning, the Fourier view of a finite class
 //! group, and maximally even sets. Lattice coordinates are `coords()` on every pitch object.
 
-use crate::chord::Chord;
+use crate::chord::PitchClassSet;
 use crate::error::Error;
 use crate::pitch::PitchClass;
 use crate::system::System;
@@ -20,8 +20,8 @@ pub struct VoiceLeading<S: System> {
 /// The smallest total motion from one chord to another under a tuning, octave-free. When the sizes
 /// differ, some notes of the smaller chord are shared by several voices (doubling or splitting).
 pub fn minimal_voice_leading<S: System, T: Tuning<S>>(
-    from: &Chord<S>,
-    to: &Chord<S>,
+    from: &PitchClassSet<S>,
+    to: &PitchClassSet<S>,
     tuning: &T,
 ) -> Result<VoiceLeading<S>, Error> {
     let a: Vec<PitchClass<S>> = from.notes();
@@ -104,7 +104,9 @@ pub struct FourierCoefficient {
 
 /// The DFT of a chord's indicator in EqualDivision<N>, for k = 0..=N/2. Magnitudes do not change
 /// under transposition or reflection.
-pub fn fourier_coefficients<const N: i64>(c: &Chord<EqualDivision<N>>) -> Vec<FourierCoefficient> {
+pub fn fourier_coefficients<const N: i64>(
+    c: &PitchClassSet<EqualDivision<N>>,
+) -> Vec<FourierCoefficient> {
     (0..=N / 2)
         .map(|k| {
             let (mut re, mut im) = (0.0, 0.0);
@@ -126,9 +128,12 @@ pub fn fourier_coefficients<const N: i64>(c: &Chord<EqualDivision<N>>) -> Vec<Fo
 /// The Clough–Douthett maximally even set of `size` classes in EqualDivision<N> with the given
 /// mode index: { floor((N·j + mode_index) / size) : j in 0..size }. With N = 12 and size 7, mode
 /// indices 0..=6 run from Locrian to Lydian on 0. With N as a time grid it gives Euclidean rhythms.
-pub fn maximally_even_set<const N: i64>(size: i64, mode_index: i64) -> Chord<EqualDivision<N>> {
+pub fn maximally_even_set<const N: i64>(
+    size: i64,
+    mode_index: i64,
+) -> PitchClassSet<EqualDivision<N>> {
     assert!(size > 0, "size must be positive");
-    Chord::from_notes(
+    PitchClassSet::from_notes(
         (0..size).map(|j| PitchClass::from_coordinates(&[(N * j + mode_index).div_euclid(size)])),
     )
 }

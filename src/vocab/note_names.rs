@@ -3,7 +3,7 @@
 //! data built on it. A music-friendly layer (short names like M3 or I–VII) belongs to the Python
 //! interface, not here.
 
-use crate::chord::{Chord, ChordShape};
+use crate::chord::{Chord, ChordShape, PitchClassSet, readings_of};
 use crate::lattice::LatticeVector;
 use crate::pitch::PitchClass;
 use crate::systems::NoteNames;
@@ -353,10 +353,10 @@ pub mod step_shapes {
 
 /// Parallel, leading-tone exchange and relative on note-name triads.
 pub fn neo_riemannian_moves() -> NeoRiemannianMoves<NoteNames> {
-    neo_riemannian(&chords::major_triad())
+    neo_riemannian(&chords::major_triad(), &chords::minor_triad())
 }
 
-fn chord_qualities() -> Vec<(&'static str, ChordShape<NoteNames>)> {
+fn named_qualities() -> Vec<(&'static str, ChordShape<NoteNames>)> {
     use chords::*;
     vec![
         ("", major_triad()),
@@ -380,19 +380,42 @@ fn chord_qualities() -> Vec<(&'static str, ChordShape<NoteNames>)> {
     ]
 }
 
+/// Every named chord quality, as shapes (for `readings_of`).
+pub fn chord_qualities() -> Vec<ChordShape<NoteNames>> {
+    named_qualities().into_iter().map(|(_, q)| q).collect()
+}
+
+/// Every rooted reading of a set of notes with the named qualities: {C E G A} reads as Am7 and C6.
+pub fn chord_readings(set: &PitchClassSet<NoteNames>) -> Vec<Chord<NoteNames>> {
+    readings_of(set, &chord_qualities())
+}
+
+fn set_of(notes: &[LatticeVector]) -> PitchClassSet<NoteNames> {
+    PitchClassSet::from_notes(notes.iter().map(|&v| PitchClass::from_vector(v)))
+}
+
 /// Every chord symbol that spells exactly these notes (C6 and Am7 are both returned for one set).
 pub fn chord_symbols_of(notes: &[LatticeVector]) -> Vec<String> {
-    let chord: Chord<NoteNames> =
-        Chord::from_notes(notes.iter().map(|&v| PitchClass::from_vector(v)));
+    let set = set_of(notes);
     let mut out = Vec::new();
-    for (suffix, quality) in chord_qualities() {
-        for root in chord.notes() {
-            if root + &quality == chord {
+    for (suffix, quality) in named_qualities() {
+        for root in set.notes() {
+            if (root + &quality).pitch_class_set() == set {
                 out.push(format!("{root}{suffix}"));
             }
         }
     }
     out
+}
+
+/// The chord symbol for these notes read from `root`, if a named quality fits.
+pub fn rooted_chord_symbol_of(root: &LatticeVector, notes: &[LatticeVector]) -> Option<String> {
+    let set = set_of(notes);
+    let root = PitchClass::<NoteNames>::from_vector(*root);
+    named_qualities()
+        .into_iter()
+        .find(|(_, quality)| (root + quality).pitch_class_set() == set)
+        .map(|(suffix, _)| format!("{root}{suffix}"))
 }
 
 /// The name of a mode given by its intervals above the tonic, if it is a named one.

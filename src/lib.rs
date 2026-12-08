@@ -34,7 +34,14 @@
 //! assert_eq!(moves.leading_tone_exchange.apply(&c).unwrap(), E + minor_triad());
 //! let hexatonic_step = moves.leading_tone_exchange * moves.parallel;
 //! assert_eq!(hexatonic_step.apply(&c).unwrap(), A_FLAT + major_triad());
-//! assert_eq!(reflection(C, G).apply(&(G + dominant_seventh())).to_string(), "Dø7/Fm6");
+//! // Negative harmony reflects the notes: G7 becomes the set read as Dø7 or Fm6.
+//! let g7_notes = (G + dominant_seventh()).pitch_class_set();
+//! assert_eq!(reflection(C, G).apply(&g7_notes).to_string(), "Dø7/Fm6");
+//!
+//! // C6 and Am7 are two chords with one set of notes; C/E is C major over a different bass.
+//! assert_ne!(C + major_sixth(), A + minor_seventh());
+//! assert_eq!((C + major_sixth()).pitch_class_set(), (A + minor_seventh()).pitch_class_set());
+//! assert_eq!((C + major_triad()).inversion(1).unwrap().to_string(), "C/E");
 //! ```
 
 #![forbid(unsafe_code)]

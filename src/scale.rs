@@ -1,7 +1,7 @@
 //! Modes, scales, scale degrees, scale step shapes and Roman numerals. A scale is a map from
 //! degrees to notes. Forgetting its tonic gives its collection; modulation moves between scales.
 
-use crate::chord::{Chord, Collection};
+use crate::chord::{Chord, ChordShape, Collection};
 use crate::error::Error;
 use crate::pitch::{Interval, IntervalClass, Pitch, PitchClass};
 use crate::system::{self, System};
@@ -154,9 +154,16 @@ impl<S: System> Scale<S> {
             .collect()
     }
 
-    /// The chord a Roman numeral names in this scale.
+    /// The chord a Roman numeral names in this scale, rooted on the numeral's degree.
     pub fn chord_of(&self, numeral: &RomanNumeral) -> Chord<S> {
-        Chord::from_notes(numeral.degrees().into_iter().map(|d| self.note_at(d)))
+        let root = self.note_at(numeral.root());
+        let shape = ChordShape::from_intervals(
+            numeral
+                .degrees()
+                .into_iter()
+                .map(|d| self.note_at(d) - root),
+        );
+        Chord::new(root, shape)
     }
 
     /// The degree (within one period) that carries `pc`, if any.
