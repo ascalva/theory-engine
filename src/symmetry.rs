@@ -1,13 +1,13 @@
-//! Symmetry: the translations and inversions that fix a chord, and normal forms. Candidates come
+//! Symmetry: the transpositions and reflections that fix a chord, and normal forms. Candidates come
 //! from the chord itself, so this works in any system, finite or not.
 
 use crate::chord::Chord;
 use crate::pitch::{IntervalClass, PitchClass};
 use crate::system::System;
-use crate::transform::{Affine, Apply, inv, transpose};
+use crate::transform::{AffineMap, Apply, reflection, transposition};
 
 /// The transpositions that map the chord onto itself, the zero interval included.
-pub fn translations_fixing<S: System>(c: &Chord<S>) -> Vec<IntervalClass<S>> {
+pub fn transpositions_fixing<S: System>(c: &Chord<S>) -> Vec<IntervalClass<S>> {
     let Some(&p0) = c.iter().next() else {
         return vec![IntervalClass::zero()];
     };
@@ -17,14 +17,15 @@ pub fn translations_fixing<S: System>(c: &Chord<S>) -> Vec<IntervalClass<S>> {
         .collect()
 }
 
-/// The inversions that map the chord onto itself. Each one sends the first note to some note.
-pub fn inversions_fixing<S: System>(c: &Chord<S>) -> Vec<Affine<S>> {
+/// The reflections (set-theory inversions) that map the chord onto itself. Each one sends the
+/// first note to some note of the chord.
+pub fn reflections_fixing<S: System>(c: &Chord<S>) -> Vec<AffineMap<S>> {
     let Some(&p0) = c.iter().next() else {
         return vec![];
     };
-    let mut out: Vec<Affine<S>> = Vec::new();
+    let mut out: Vec<AffineMap<S>> = Vec::new();
     for &q in c {
-        let f = inv(p0, q);
+        let f = reflection(p0, q);
         if &f.apply(c) == c && !out.contains(&f) {
             out.push(f);
         }
@@ -32,25 +33,37 @@ pub fn inversions_fixing<S: System>(c: &Chord<S>) -> Vec<Affine<S>> {
     out
 }
 
-/// Every translation and inversion that fixes the chord.
-pub fn stabilizer<S: System>(c: &Chord<S>) -> Vec<Affine<S>> {
-    let mut out: Vec<Affine<S>> = translations_fixing(c).into_iter().map(transpose).collect();
-    out.extend(inversions_fixing(c));
+/// Every transposition and reflection that fixes the chord.
+pub fn stabilizer<S: System>(c: &Chord<S>) -> Vec<AffineMap<S>> {
+    let mut out: Vec<AffineMap<S>> = transpositions_fixing(c)
+        .into_iter()
+        .map(transposition)
+        .collect();
+    out.extend(reflections_fixing(c));
     out
 }
 
 /// True when some nonzero transposition fixes the chord (a mode of limited transposition).
 pub fn is_transpositionally_symmetric<S: System>(c: &Chord<S>) -> bool {
-    translations_fixing(c).len() > 1
+    transpositions_fixing(c).len() > 1
 }
 
-/// A canonical member of the chord's class under transposition (and inversion, if asked): of the
-/// copies that put one of their notes on the origin, the least in coordinate order.
-pub fn normal_form<S: System>(c: &Chord<S>, with_inversions: bool) -> Chord<S> {
+/// Which maps count as equivalences for a normal form.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Equivalence {
+    /// Transpositions only.
+    Transposition,
+    /// Transpositions and reflections (set-class equivalence).
+    TranspositionAndReflection,
+}
+
+/// A canonical member of the chord's class under the given equivalence: of the copies that put one
+/// of their notes on the origin, the least in coordinate order.
+pub fn normal_form<S: System>(c: &Chord<S>, equivalence: Equivalence) -> Chord<S> {
     let origin = PitchClass::<S>::origin();
     let mut candidates: Vec<Chord<S>> = c.iter().map(|&q| c + (origin - q)).collect();
-    if with_inversions {
-        let mirrored = inv(origin, origin).apply(c);
+    if equivalence == Equivalence::TranspositionAndReflection {
+        let mirrored = reflection(origin, origin).apply(c);
         candidates.extend(mirrored.iter().map(|&q| &mirrored + (origin - q)));
     }
     candidates.into_iter().min().unwrap_or_else(|| c.clone())

@@ -25,6 +25,8 @@ From the owner:
   never looks ahead.
 - Scales that share their notes, such as C ionian and D dorian, must stay related: moving between
   them is a modulation, and the engine has to be able to say so.
+- The Rust core names intervals and engine primitives explicitly. The Python interface abstracts
+  them into music-friendly names.
 
 Proposals (defaults until the owner says otherwise):
 
@@ -37,7 +39,7 @@ Proposals (defaults until the owner says otherwise):
 
 1. Four kinds of values. Points are absolute (a pitch, a pitch class, a scale degree). Vectors are
    relative (an interval, an interval class, a count of scale steps). Shapes are vectors not yet
-   placed (a chord quality, a mode, a stack of scale steps). Maps send values to values (a scale, a
+   placed (a chord shape, a mode, a scale step shape). Maps send values to values (a scale, a
    transposition, a tuning, a temperament).
 2. Point + vector = point. Point − point = vector. Vectors add, subtract and scale by integers.
    Point + shape = a placed object (chord, scale, Roman numeral). Point + point does not compile.
@@ -45,25 +47,39 @@ Proposals (defaults until the owner says otherwise):
    Going the other way (choosing an octave, a spelling, a just ratio) always takes an explicit
    argument or a solver.
 4. Every operation is defined once. A theory chooses and weights operations; it never redefines
-   them.
-5. The system is part of the type. `Pitch<Names>` and `Pitch<Equal<12>>` are different types, and
-   crossing between them takes a `Temper` map.
+   them. The Python layer renames; it never reimplements.
+5. The system is part of the type. `Pitch<NoteNames>` and `Pitch<EqualDivision<12>>` are different
+   types, and crossing between them takes a `Temperament`.
 6. Laws are tests. Each algebraic claim in this document has a randomized test.
 7. Geometry is a view. Every view sends values into a space with a distance, and transposition and
-   inversion act there without changing distances, so geometry never contradicts the algebra.
+   reflection act there without changing distances, so geometry never contradicts the algebra.
 8. Partial operations return `Option` or `Result`. Reading a chord back as a Roman numeral, or
    giving tone roles to a symmetric chord, can fail.
 9. Interpretations are listed, not chosen. When notes allow several readings (tonics, roots,
    spellings), the engine returns all of them; picking one is a solver's job or the player's.
 
+## Naming
+
+Rust names say what a thing is: `MAJOR_THIRD`, `E_FLAT`, `major_triad()`, `dominant_seventh()`,
+`ScaleDegree::from_ordinal(5)`, `reflection(a, b)`, `contextual_reflection(i, j, genus)`,
+`minimal_voice_leading`. Two choices are deliberate:
+
+- "Reflection" for the set-theory inversion p ↦ a + (b − p), so it cannot be confused with a chord
+  inversion (which note is in the bass).
+- Scale degrees are built with `from_ordinal(n)` (musicians' numbering, 1 is the tonic) or
+  `from_index(k)` (steps above the tonic, 0 is the tonic). They print as Roman numerals.
+
+Display and parsing use the system's notation (M3, C♯4, E♭, Dø7), so values read as music when
+printed.
+
 ## The algebra
 
 ### Coordinates
 
-Every interval group in the core is ℤ^r, stored as a fixed array of `MAX_RANK = 8` integers (the
-unused coordinates stay zero). Eight covers just intonation up to the 19-limit. Homomorphisms
-between groups are integer matrices, and kernels (the intervals a map sends to zero) come from a
-column Hermite reduction.
+Every interval group in the core is ℤ^r, stored as a `LatticeVector` of `MAX_RANK = 8` integers
+(the unused coordinates stay zero). Eight covers just intonation up to the 19-limit. Homomorphisms
+between groups are `IntegerMatrix` values, and kernels (the intervals a map sends to zero) come from
+a column Hermite reduction.
 
 ### Systems
 
@@ -82,13 +98,14 @@ Built in:
 
 | System | Coordinates | Period | Size | Notation |
 |---|---|---|---|---|
-| `Names` | (fifths, octaves) | (0, 1) | letter steps | C♯4, E♭, M3, A4, d5 |
-| `Equal<N>` | (steps) | N steps | steps | step numbers |
-| `Ji<R>` | exponents of the first R primes | prime 2 | cents | ratios |
+| `NoteNames` | (fifths, octaves) | (0, 1) | letter steps | C♯4, E♭, M3, A4, d5 |
+| `EqualDivision<N>` | (steps) | N steps | steps | step numbers |
+| `JustIntonation<R>` | exponents of the first R primes | prime 2 | cents | ratios |
 
-`Names` is the meantone lattice: 5-limit just intonation with 81/80 identified. `Equal<N>` does not
+`NoteNames` is the meantone lattice: 5-limit just intonation with 81/80 identified. Its explicit
+constructors are `interval(Quality::Major, 3)` and `note(Letter::E, -1)`. `EqualDivision<N>` does not
 say which interval it divides; that is the tuning's job, so 13 steps of a tritave (Bohlen–Pierce) is
-`Equal<13>` with a tritave tuning. Anyone can add a system by implementing the `System` trait.
+`EqualDivision<13>` with a tritave tuning. Anyone can add a system by implementing the `System` trait.
 
 ### Pitch objects
 
@@ -102,117 +119,152 @@ say which interval it divides; that is the tuning's job, so 13 steps of a tritav
 - `PitchClass ± IntervalClass → PitchClass`, `PitchClass − PitchClass → IntervalClass`.
 - An `Interval` may act on a `PitchClass` (it forgets its period). An `IntervalClass` may not act on
   a `Pitch`.
-- `.class()` forgets the period. `IntervalClass::lift()` and `PitchClass::at(n)` choose it
-  explicitly.
+- `.interval_class()` and `.pitch_class()` forget the period. `IntervalClass::in_first_period()` and
+  `PitchClass::in_period(n)` choose it explicitly.
 
 ### Tunings
 
 A tuning maps pitches to cents. It is separate from the system.
 
-- `Linear<S>`: a homomorphism, given as cents per coordinate. 12-TET, any meantone, any EDO and just
-  intonation (cents per prime) are all linear. Only linear tunings can measure an interval by
-  itself.
-- `Table<S>`: cents per pitch class plus a period, with a linear fallback for classes it does not
-  list. This covers well temperaments and imported scales. A table measures pitches, not
+- `LinearTuning<S>`: a homomorphism, given as cents per coordinate. 12-TET, any meantone, any equal
+  division and just intonation (cents per prime) are all linear. Only linear tunings can measure an
+  interval by itself.
+- `TableTuning<S>`: cents per pitch class plus a period, with a linear fallback for classes it does
+  not list. This covers well temperaments and imported scales. A table measures pitches, not
   intervals, because the size of an interval depends on where it is played; the types say so.
 
 ### Temperaments
 
-`Temper<A, B>` is a homomorphism from A's intervals to B's, given by an integer matrix. It is checked
-when built: A's period must land on a multiple of B's period. It maps intervals, pitches, classes,
-chords and scales. `kernel()` lists what it identifies:
+`Temperament<A, B>` is a homomorphism from A's intervals to B's, given by an integer matrix. It is
+checked when built: A's period must land on a multiple of B's period. It maps intervals, pitches,
+classes, chords and scales. `kernel()` lists what it identifies:
 
-- `Ji<3> → Names` (meantone): 81/80.
-- `Names → Equal<12>`: twelve fifths minus seven octaves, the gap between B♯ and C.
-- `Names → Equal<31>`: only a very large interval, so C♯ and D♭ stay apart.
+- `JustIntonation<3> → NoteNames` (meantone): 81/80.
+- `NoteNames → EqualDivision<12>`: twelve fifths minus seven octaves, the gap between B♯ and C.
+- `NoteNames → EqualDivision<31>`: only a very large interval, so C♯ and D♭ stay apart.
 
-Composition is multiplication: `(Names → Equal<12>) * (Ji<3> → Names)` is `Ji<3> → Equal<12>`.
+Composition is multiplication: (note names → 12) * (just → note names) is the map that sends each
+prime to its nearest number of steps in 12.
 
 ### Shapes and placed objects
 
-- `Shape<S>`: interval classes above a reference point, in order. The order gives tone roles.
+- `ChordShape<S>`: interval classes above a reference point, in order. The order gives tone roles.
 - `Chord<S>`: a set of pitch classes. Its identity is its notes; names are derived.
-- `Mode<S>`: intervals within one period, starting at the unison and increasing in size.
+- `Mode<S>`: intervals above a tonic, within one period, starting at the unison and increasing.
 - `Scale<S>`: a tonic and a mode, read as a map from degrees to notes.
 - `Collection<S>`: a scale with its tonic forgotten (the same type as `Chord`). C ionian and D dorian
-  have equal collections, and `rotate` moves from one to the other. As scales they stay distinct
-  values, because that move changes every note's degree (D is II in C ionian and I in D dorian). If
-  they were one value, the modulation between them would be the identity and could not be written.
-- `Degree`: a point in ℤ. In an n-note scale, degree d + n is degree d one period up. Scale steps
+  have equal collections, and `rotated_to` moves from one to the other. As scales they stay distinct
+  values, because that move changes every note's degree (D is the second degree of C ionian and the
+  first of D dorian). If they were one value, the modulation between them would be the identity and
+  could not be written.
+- `ScaleDegree`: a point in ℤ. In an n-note scale, index k + n is index k one period up. Scale steps
   are plain integers.
-- `StepShape`: scale steps above a degree. A triad is steps (0, 2, 4) in any scale; in a pentatonic
-  scale those same steps give a different chord, by design.
-- `Numeral`: a step shape placed on a degree. It belongs to no key until a scale realizes it.
+- `ScaleStepShape`: scale steps above a degree. A triad is steps (0, 2, 4) in any scale; in a
+  pentatonic scale those same steps give a different chord, by design.
+- `RomanNumeral`: a step shape placed on a degree. It belongs to no key until a scale realizes it.
 
 Operations:
 
-- `pc + shape → Chord`, `pc + mode → Scale`, `degree + n → Degree`, `degree + step_shape → Numeral`.
+- `pc + chord_shape → Chord`, `pc + mode → Scale`, `degree + n → ScaleDegree`,
+  `degree + step_shape → RomanNumeral`.
 - `chord ± interval`: transposition. `chord | pc`, `chord & chord`, `chord − pc`: add a tone, common
   tones, omit a tone.
-- `scale.apply(degree) → PitchClass`, `scale.apply(numeral) → Chord` (realization).
-- `scale.analyze(chord, shapes) → Option<Numeral>` (the pullback).
-- `scale.rotate(degree)`: the mode that starts there. `scale.tonicize(degree, mode)`: the scale for
-  applied chords, so V7/V is `cmaj.tonicize(V, &ionian()).apply(V + seventh())`.
+- `scale.note_at(degree)`, `scale.chord_of(&numeral)` (realization; `apply` does the same).
+- `scale.roman_numeral_of(&chord, shapes) → Option<RomanNumeral>` (the pullback).
+- `scale.tonicized_at(degree, &mode)`: the scale for applied chords. The dominant seventh of the
+  dominant is `c_major.tonicized_at(fifth, &ionian()).chord_of(&(fifth + seventh_chord()))`.
 - Borrowing is realizing the same numeral in another scale with the same tonic:
-  `(C + aeolian()).apply(VI + triad())` is A♭.
+  `c_major.parallel(&aeolian()).chord_of(&(sixth + triad()))` is A♭.
 
 ### Modulation
 
 A key is a pair: a collection and a tonic in it. Every change of key combines three moves:
 
-- `rotate(degree)`: same notes, new tonic (C ionian to D dorian, C major to A minor).
+- `rotated_to(degree)`: same notes, new tonic (C ionian to D dorian, C major to A minor).
 - `+ interval`: same mode, new notes (C ionian to G ionian trades F for F♯).
-- `parallel(mode)`: same tonic, new mode (C ionian to C aeolian).
+- `parallel(&mode)`: same tonic, new mode (C ionian to C aeolian).
 
-`modulation(from, to)` reports the tonic's motion and the notes kept, left and entered.
-`pivots(from, to, shapes)` lists the chords both scales contain, with their numeral in each: from C
-major to G major, Am is vi and ii. `relatives()` lists every scale on a scale's collection, and
-`readings(collection)` lists every possible tonic for a set of notes, because from the notes alone
-the tonic is an interpretation.
+`modulation_between(from, to)` reports the tonic's motion and the notes kept, left and entered.
+`pivot_chords(from, to, shapes)` lists the chords both scales contain, with their numeral in each:
+from C major to G major, A minor is on the sixth degree of one and the second of the other.
+`rotations()` lists every scale on a scale's collection, and `scales_on_collection(collection)`
+lists every possible tonic for a set of notes, because from the notes alone the tonic is an
+interpretation.
 
 ### Transformations
 
-- `Affine<S>`: maps on pitch classes of the form x ↦ Lx + c, where L preserves the period and is
-  a bijection on classes. Translations, inversions (`inv(a, b)` swaps a and b: p ↦ a + (b − p))
-  and multiplications such as ×7 in `Equal<12>`, which turns the chromatic circle into the circle
-  of fifths. Composition is `*`. They act on pitch classes, chords and scales.
-- `Move<S>`: maps that depend on the chord, and can fail. `roles(chord, genus)` finds the single
-  translated or inverted copy of a genus shape that equals the chord and returns its tones in
-  order. It fails when there is none, or more than one (a symmetric chord). `contextual(i, j,
-  genus)` inverts about the tones in roles i and j. P, L and R are `contextual(0, 2)`, `(1, 2)` and
-  `(0, 1)` on a system's major-triad genus, so the same three definitions work on note names, on
-  any `Equal<N>` and on the just-intonation Tonnetz.
+- `AffineMap<S>`: maps on pitch classes of the form x ↦ Lx + c, where L preserves the period and is
+  a bijection on classes. Transpositions (`transposition(i)`), reflections (`reflection(a, b)` swaps
+  a and b: p ↦ a + (b − p)) and multiplications (`AffineMap::multiplication(7)` in
+  `EqualDivision<12>` turns the chromatic circle into the circle of fifths). Composition is `*`.
+  They act on pitch classes, chords and scales.
+- `ChordMove<S>`: maps that depend on the chord, and can fail. `tone_roles(chord, genus)` finds the
+  single transposed or reflected copy of a genus shape that equals the chord and returns its tones
+  in order. It fails when there is none, or more than one (a symmetric chord).
+  `contextual_reflection(i, j, genus)` reflects about the tones in roles i and j.
+  `neo_riemannian(genus)` gives parallel, leading-tone exchange and relative as
+  `contextual_reflection` with roles (0, 2), (1, 2) and (0, 1), so the same three definitions work
+  on note names, on any `EqualDivision<N>` and on the just-intonation Tonnetz.
 
 Every map implements one trait, `Apply<X>`, so applying anything reads the same way:
-`scale.apply(II + triad())`, `temper.apply(&chord)`, `l.apply(&chord)`.
+`scale.apply(numeral)`, `temperament.apply(&chord)`, `moves.relative.apply(&chord)`.
 
 ### Symmetry
 
-Stabilizers (the translations and inversions that fix a set) and normal forms are computed from the
-set itself. A translation that fixes a finite set must move one chosen note onto another note of the
-set, and an inversion that fixes it must send that note to one of them, so there are finitely many
-candidates in any system. Messiaen's modes are the sets with a nontrivial translation in their
-stabilizer. In `Names` an augmented triad has none (C E G♯ moves up a major third to E G♯ B♯); in
-`Equal<12>` it has two.
+`stabilizer` (the transpositions and reflections that fix a set) and `normal_form(chord,
+Equivalence)` are computed from the set itself. A transposition that fixes a finite set must move one
+chosen note onto another note of the set, and a reflection that fixes it must send that note to one
+of them, so there are finitely many candidates in any system. Messiaen's modes are the sets with a
+nontrivial transposition in their stabilizer. In `NoteNames` an augmented triad has none (C E G♯
+moves up a major third to E G♯ B♯); in `EqualDivision<12>` it has two.
 
 ## Geometry (views)
 
-- Coordinates: every value's lattice point. `Names` classes sit on the line of fifths; `Ji<3>`
-  classes sit on the Tonnetz (exponents of 3 and 5).
+- Coordinates: every value's lattice point (`coordinates()`). `NoteNames` classes sit on the line of
+  fifths; `JustIntonation<3>` classes sit on the Tonnetz (exponents of 3 and 5).
 - Tuned position: cents from a tuning. Classes sit on a circle the size of the period.
-- Voice-leading distance: the smallest total motion between two chords under a tuning, octave-free,
-  with doubling when the target has fewer notes.
-- Fourier: for `Equal<N>`, the DFT of a chord's indicator. Magnitudes do not change under
-  translation or inversion.
-- Maximally even sets (Clough–Douthett) for `Equal<N>`. The index r steps through the diatonic
-  modes in order of brightness, and the same function makes Euclidean rhythms.
+- `minimal_voice_leading`: the smallest total motion between two chords under a tuning,
+  octave-free, with doubling when the chords differ in size.
+- `fourier_coefficients`: for `EqualDivision<N>`, the DFT of a chord's indicator. Magnitudes do not
+  change under transposition or reflection.
+- `maximally_even_set(size, mode_index)` (Clough–Douthett) for `EqualDivision<N>`. The mode index
+  steps through the diatonic modes in order of brightness, and the same function makes Euclidean
+  rhythms.
 - Keys: a key sits over its collection. Rotation moves along one collection; transposition and
   parallel change move between collections, and the distance between two collections is their
   voice-leading distance (C to G major is one semitone; C ionian to D dorian is zero).
 
+## Python interface (proposal)
+
+The music-friendly layer. It renames and parses; every name maps to exactly one Rust definition.
+
+```python
+from theory import *                  # note names by default
+
+c_major = C + ionian
+c_major(II + triad)                   # Dm: a scale is callable
+c_major(V + seventh)                  # G7
+(C + aeolian)(VI + triad)             # A♭
+c_major.tonicize(V)(V + seventh)      # D7
+L(C + maj), (L @ P)(C + maj)          # Em, A♭: @ composes
+inv(C, G)(G + dom7)                   # Dø7/Fm6
+note("C#4") + M3                      # E♯4
+chord("Am7"), scale("D dorian")       # parsing
+```
+
+- Short names: notes C to B with sharps and flats (Cs, Db); intervals P1, m2, M2, m3, M3, P4, A4,
+  d5, P5, m6, M6, m7, M7, P8, M9; degrees I to VII; step shapes triad, seventh, ninth; chord shapes
+  maj, min, dim, aug, dom7, maj7, m7, hdim7, dim7; modes ionian to locrian; moves P, L, R, T(i),
+  inv(a, b).
+- Built with PyO3 and maturin, in a uv environment, with type stubs (.pyi) so editors and type
+  checkers see the types.
+- Rust systems are compile-time types, so at first the Python layer offers a fixed set (note names;
+  12, 19, 24, 31 and 53 equal divisions; 5- and 7-limit just intonation). Run-time systems, which
+  Scala import needs anyway, would let Python choose any of them freely.
+
 ## Later layers
 
-Recorded so the core leaves room for them. None of these is in the first build.
+Recorded so the core leaves room for them. None of these is built yet.
 
 - Measures: roughness and harmonicity from a tuning and a timbre (pm-engine's modal tables can supply
   partials), stability ladders, attraction, motion, distance from home, expectedness from a corpus,
@@ -224,39 +276,36 @@ Recorded so the core leaves room for them. None of these is in the first build.
 - Live subset: causal operations only (gesture to chord through a lens, greedy voicing with a
   register pull).
 - Voicings: multisets of pitches, and voice leading in pitch space.
-- Time: onsets and durations are another point and vector pair. Cyclic time is `Equal<N>`, so
-  maximally even rhythms and their Fourier view come free.
+- Time: onsets and durations are another point and vector pair. Cyclic time is `EqualDivision<N>`,
+  so maximally even rhythms and their Fourier view come free.
 - Run-time systems (Scala files), checked at run time instead of compile time.
-- Python bindings (PyO3) with typed stubs.
+- The Python interface above.
 
 ## Rust layout
 
 ```
 src/
   lib.rs, prelude.rs, error.rs
-  lattice.rs      Vector (ℤ^MAX_RANK), Matrix, kernel
-  system.rs       System trait; reduce, lift, period numbers
-  systems/        names.rs, equal.rs, ji.rs
-  pitch.rs        Interval, IntervalClass, Pitch, PitchClass and their operators
-  tuning.rs       Tune, Linear, Table
-  temper.rs       Temper<A, B>
-  chord.rs        Shape, Chord
-  scale.rs        Mode, Scale, Collection, Degree, StepShape, Numeral; readings, modulation, pivots
-  transform.rs    Apply, Affine, Move, roles, contextual
-  symmetry.rs     stabilizers, normal forms
-  geometry.rs     voice leading, Fourier, maximally even sets
-  vocab/names.rs  constants and shapes for note names; chord symbols; P, L, R
+  lattice.rs               LatticeVector (ℤ^MAX_RANK), IntegerMatrix, kernel
+  system.rs                System trait; class representatives, lifting, period numbers
+  systems/                 note_names.rs, equal_division.rs, just_intonation.rs
+  pitch.rs                 Interval, IntervalClass, Pitch, PitchClass and their operators
+  tuning.rs                Tuning, LinearTuning, TableTuning
+  temper.rs                Temperament<A, B>
+  chord.rs                 ChordShape, Chord, Collection
+  scale.rs                 Mode, Scale, ScaleDegree, ScaleStepShape, RomanNumeral; modulation
+  transform.rs             Apply, AffineMap, ChordMove, tone_roles, contextual_reflection, neo_riemannian
+  symmetry.rs              stabilizers, normal forms
+  geometry.rs              voice leading, Fourier, maximally even sets
+  vocab/note_names.rs      intervals, notes, chords, modes, step_shapes; chord symbols
 tests/
-  laws.rs         randomized laws
-  examples.rs     worked examples
+  laws.rs                  randomized laws
+  examples.rs              worked examples
 ```
 
 No dependencies. A chord prints as its symbols when the vocabulary has any (`{}`), or always as its
-notes (`{:#}`).
-
-The vocabulary names intervals the way musicians write them (`m3`, `M3`, `d5`). In Rust a lowercase
-constant in scope turns `let m3 = ...` into a pattern match against that constant, so local bindings
-need other names.
+notes (`{:#}`). The prelude holds the core; vocabularies are imported on purpose, for example
+`use theory_engine::vocab::note_names::{chords::*, intervals::*, modes::*, notes::*, step_shapes::*}`.
 
 ## Open questions
 
@@ -264,4 +313,4 @@ need other names.
 2. Chords and scales are treated differently today: a scale keeps its tonic and forgets it on
    request (`collection()`), while a chord has no root and lists every name its notes allow (C6 and
    Am7). Chords could mirror scales instead, keeping a root and forgetting it on request.
-3. When to add the Python bindings.
+3. The Python names above, and when to build that layer.

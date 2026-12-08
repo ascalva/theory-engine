@@ -12,7 +12,7 @@ pub enum Error {
         /// The input.
         input: String,
     },
-    /// The chord is not a translated or inverted copy of the genus.
+    /// The chord is not a transposed or reflected copy of the genus.
     NotInGenus,
     /// More than one copy of the genus matches: the chord is symmetric, so roles are ambiguous.
     AmbiguousRoles,
@@ -30,10 +30,13 @@ impl fmt::Display for Error {
             Error::Parse { what, input } => write!(f, "cannot read {input:?} as {what}"),
             Error::NotInGenus => write!(
                 f,
-                "the chord is not a transposed or inverted copy of the genus"
+                "the chord is not a transposed or reflected copy of the genus"
             ),
             Error::AmbiguousRoles => {
-                write!(f, "the chord is symmetric, so its tone roles are ambiguous")
+                write!(
+                    f,
+                    "the chord is symmetric, so its tone tone_roles are ambiguous"
+                )
             }
             Error::InvalidMode(m) => write!(f, "invalid mode: {m}"),
             Error::InvalidMap(m) => write!(f, "invalid map: {m}"),

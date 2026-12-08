@@ -1,9 +1,9 @@
 //! Built-in systems. Any other system is a unit struct that implements [`crate::System`].
 
-pub mod equal;
-pub mod ji;
-pub mod names;
+pub mod equal_division;
+pub mod just_intonation;
+pub mod note_names;
 
-pub use equal::Equal;
-pub use ji::Ji;
-pub use names::Names;
+pub use equal_division::EqualDivision;
+pub use just_intonation::JustIntonation;
+pub use note_names::NoteNames;
