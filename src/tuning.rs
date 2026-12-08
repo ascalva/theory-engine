@@ -1,0 +1,138 @@
+//! Tunings map pitches to cents. They are separate from systems: one system can have many tunings.
+
+use crate::lattice::{MAX_RANK, Vector};
+use crate::pitch::{Interval, Pitch, PitchClass};
+use crate::system::{self, System};
+use crate::systems::{Equal, Ji, Names, ji::PRIMES};
+use std::collections::BTreeMap;
+use std::marker::PhantomData;
+
+/// A map from pitches to cents (the origin is at 0 cents).
+pub trait Tune<S: System> {
+    /// The pitch in cents above the origin.
+    fn pitch_cents(&self, p: &Pitch<S>) -> f64;
+    /// The size of the period in cents.
+    fn period_cents(&self) -> f64;
+    /// Where a class sits on the circle of one period, in [0, period).
+    fn class_cents(&self, pc: &PitchClass<S>) -> f64 {
+        let c = self.pitch_cents(&pc.at(0));
+        let p = self.period_cents();
+        if p > 0.0 { c.rem_euclid(p) } else { c }
+    }
+}
+
+/// A homomorphism to cents, given as cents per coordinate. Only linear tunings measure intervals.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Linear<S: System> {
+    cents: [f64; MAX_RANK],
+    _s: PhantomData<S>,
+}
+
+impl<S: System> Linear<S> {
+    /// Cents per coordinate.
+    pub fn new(per_axis: &[f64]) -> Self {
+        assert_eq!(
+            per_axis.len(),
+            S::RANK,
+            "{} has {} coordinates",
+            S::NAME,
+            S::RANK
+        );
+        let mut cents = [0.0; MAX_RANK];
+        cents[..per_axis.len()].copy_from_slice(per_axis);
+        Linear {
+            cents,
+            _s: PhantomData,
+        }
+    }
+
+    /// The size of an interval in cents.
+    pub fn interval_cents(&self, i: &Interval<S>) -> f64 {
+        i.vector().weigh(&self.cents)
+    }
+}
+
+impl<S: System> Tune<S> for Linear<S> {
+    fn pitch_cents(&self, p: &Pitch<S>) -> f64 {
+        p.vector().weigh(&self.cents)
+    }
+    fn period_cents(&self) -> f64 {
+        system::period::<S>().weigh(&self.cents)
+    }
+}
+
+impl Linear<Names> {
+    /// A meantone tuning of note names with the given fifth (700 is 12-TET, 696.58 quarter-comma).
+    pub fn meantone(fifth: f64) -> Self {
+        Linear::new(&[fifth, 1200.0])
+    }
+    /// Twelve-tone equal temperament.
+    pub fn tet12() -> Self {
+        Linear::meantone(700.0)
+    }
+    /// Pythagorean tuning: pure fifths.
+    pub fn pythagorean() -> Self {
+        Linear::meantone(1200.0 * 1.5f64.log2())
+    }
+}
+
+impl<const R: usize> Linear<Ji<R>> {
+    /// Just tuning: each prime at its true size.
+    pub fn just() -> Self {
+        let per: Vec<f64> = PRIMES[..R]
+            .iter()
+            .map(|&p| 1200.0 * (p as f64).log2())
+            .collect();
+        Linear::new(&per)
+    }
+}
+
+impl<const N: i64> Linear<Equal<N>> {
+    /// N equal steps of a period of the given size in cents.
+    pub fn dividing(period_cents: f64) -> Self {
+        Linear::new(&[period_cents / N as f64])
+    }
+    /// N equal steps of the octave.
+    pub fn octave() -> Self {
+        Linear::dividing(1200.0)
+    }
+}
+
+/// Cents per pitch class within one period, with a linear tuning for any class not listed. Tables
+/// cover well temperaments and imported scales. They measure pitches, not intervals: the size of
+/// an interval depends on where it is played.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Table<S: System> {
+    classes: BTreeMap<Vector, f64>,
+    fallback: Linear<S>,
+}
+
+impl<S: System> Table<S> {
+    /// A table that starts as the fallback tuning.
+    pub fn new(fallback: Linear<S>) -> Self {
+        Table {
+            classes: BTreeMap::new(),
+            fallback,
+        }
+    }
+    /// Set one class, in cents within the first period.
+    pub fn with(mut self, pc: PitchClass<S>, cents: f64) -> Self {
+        self.classes.insert(pc.vector(), cents);
+        self
+    }
+}
+
+impl<S: System> Tune<S> for Table<S> {
+    fn pitch_cents(&self, p: &Pitch<S>) -> f64 {
+        match self.classes.get(&p.class().vector()) {
+            Some(&c) => {
+                let lifted = Pitch::<S>::raw(system::lift::<S>(p.vector()));
+                c + (p.vector() - lifted.vector()).weigh(&self.fallback.cents)
+            }
+            None => self.fallback.pitch_cents(p),
+        }
+    }
+    fn period_cents(&self) -> f64 {
+        self.fallback.period_cents()
+    }
+}
