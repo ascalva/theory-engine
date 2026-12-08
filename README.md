@@ -25,10 +25,40 @@ let hexatonic_step = moves.leading_tone_exchange * moves.parallel;
 assert_eq!(hexatonic_step.apply(&(C + major_triad())).unwrap(), A_FLAT + major_triad());
 ```
 
+## Live
+
+`theory-live` plays chords from a MIDI keyboard: a key picks the root, the computer keyboard picks
+the chord, and chords go out on a virtual MIDI port named "theory-engine" for any synth or DAW.
+Connect the controller first, then:
+
+```bash
+cargo run --release -p theory-live
+```
+
+`--list` shows the ports, `--input NAME` and `--output NAME` pick them, `--virtual-input` takes
+input from other software instead of a controller. Keys:
+
+| Keys | Does |
+|---|---|
+| 1 2 3 4 | triad, seventh, ninth, quartal chord built by the key on the root's degree |
+| q w e r t y u i o p a s d f g | maj, min, 7, maj7, m7, ø7, dim, o7, sus4, sus2, aug, 6, m6, 9, add9 |
+| z x | fewer or more notes |
+| c v | narrower or wider spread |
+| b | bass: free, root, first, second, third inversion |
+| n m | octave down or up |
+| k, then a key | set the tonic |
+| j | next mode |
+| h | follow modulations (adopt the new key) |
+| l | latch |
+| space, esc | all notes off, quit |
+
+A root outside the key is placed in the nearest context that holds its chord: borrowed from a
+parallel mode, read as an applied dominant, or a modulation. The status line says which.
+
 DESIGN.md has the model, the decisions so far and the open questions.
 
 ```bash
-cargo test
+cargo test --workspace
 ```
 
 Rust comes from Homebrew's rustup here; its tools live in `/opt/homebrew/opt/rustup/bin`.
