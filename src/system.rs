@@ -101,6 +101,21 @@ pub fn lift_into_first_period<S: System>(v: LatticeVector) -> LatticeVector {
     v - period::<S>() * whole_periods::<S>(&v)
 }
 
+/// The size of v's class measured the short way round: from minus half a period to half a period
+/// (just the size when the system has no period).
+pub fn signed_size<S: System>(v: LatticeVector) -> f64 {
+    if S::PERIOD_STEPS == 0 {
+        return S::size(&v);
+    }
+    let period_size = S::size(&period::<S>());
+    let s = S::size(&lift_into_first_period::<S>(v));
+    if s > period_size / 2.0 {
+        s - period_size
+    } else {
+        s
+    }
+}
+
 /// Display order of a vector: size, then the tiebreak.
 pub fn display_order_key<S: System>(v: &LatticeVector) -> (f64, f64) {
     (S::size(v), S::display_tiebreak(v))

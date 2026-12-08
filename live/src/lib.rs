@@ -6,8 +6,9 @@
 
 use theory_engine::prelude::*;
 use theory_engine::vocab::note_names::{
-    chords, modes, spell_midi_note, spellings_of_midi_note, standard_context_policy,
-    standard_low_interval_limits, step_shapes, tertian_role_weights, twelve_tone_midi,
+    chords, modes, roman_numeral_text, spell_midi_note, spellings_of_midi_note,
+    standard_context_policy, standard_low_interval_limits, step_shapes, tertian_role_weights,
+    twelve_tone_midi,
 };
 
 /// A MIDI message for the output.
@@ -15,6 +16,8 @@ use theory_engine::vocab::note_names::{
 pub enum MidiMessage {
     /// Start a note.
     NoteOn {
+        /// Channel, 0 to 15.
+        channel: u8,
         /// Note number.
         note: u8,
         /// Velocity, 1 to 127.
@@ -22,6 +25,8 @@ pub enum MidiMessage {
     },
     /// Stop a note.
     NoteOff {
+        /// Channel, 0 to 15.
+        channel: u8,
         /// Note number.
         note: u8,
     },
@@ -112,6 +117,12 @@ pub enum Command {
     ToggleLatch,
     /// Stop everything that is sounding.
     AllNotesOff,
+    /// Toggle bypass: every note passes through unchanged.
+    ToggleBypass,
+    /// The next MIDI key sets the split point: from it up, notes pass through (a melody hand).
+    ArmSplit,
+    /// Remove the split: every key picks a root again.
+    ClearSplit,
 }
 
 /// Voicing settings.
@@ -158,7 +169,11 @@ pub struct Instrument {
     previous: Option<Voicing<NoteNames>>,
     sounding: Vec<u8>,
     held: Option<(u8, u8)>,
+    channel: u8,
     tonic_armed: bool,
+    split: Option<u8>,
+    split_armed: bool,
+    bypass: bool,
     last: String,
 }
 
@@ -185,7 +200,11 @@ impl Instrument {
             previous: None,
             sounding: Vec::new(),
             held: None,
+            channel: 0,
             tonic_armed: false,
+            split: None,
+            split_armed: false,
+            bypass: false,
             last: String::from("press a key"),
         }
     }
@@ -205,8 +224,19 @@ impl Instrument {
         &self.sounding
     }
 
-    /// A MIDI key went down.
-    pub fn note_on(&mut self, note: u8, velocity: u8) -> Vec<MidiMessage> {
+    /// True when this note should pass through untouched (bypass, or above the split).
+    fn passes_through(&self, note: u8) -> bool {
+        self.bypass || self.split.is_some_and(|split| note >= split)
+    }
+
+    /// A MIDI key went down on a channel. Chords go out on the same channel.
+    pub fn note_on(&mut self, note: u8, velocity: u8, channel: u8) -> Vec<MidiMessage> {
+        if self.split_armed {
+            self.split_armed = false;
+            self.split = Some(note);
+            self.last = format!("split at note {note}: chords below, melody from here up");
+            return Vec::new();
+        }
         if self.tonic_armed {
             self.tonic_armed = false;
             let tonic = spell_midi_note(note, &self.key).pitch_class();
@@ -214,12 +244,23 @@ impl Instrument {
             self.last = format!("key set to {}", self.key);
             return Vec::new();
         }
+        if self.passes_through(note) {
+            return vec![MidiMessage::NoteOn {
+                channel,
+                note,
+                velocity,
+            }];
+        }
         self.held = Some((note, velocity));
+        self.channel = channel;
         self.sound(note, velocity)
     }
 
     /// A MIDI key came up.
-    pub fn note_off(&mut self, note: u8) -> Vec<MidiMessage> {
+    pub fn note_off(&mut self, note: u8, channel: u8) -> Vec<MidiMessage> {
+        if self.passes_through(note) && self.held.is_none_or(|(held, _)| held != note) {
+            return vec![MidiMessage::NoteOff { channel, note }];
+        }
         match self.held {
             Some((held, _)) if held == note => {
                 self.held = None;
@@ -273,6 +314,25 @@ impl Instrument {
                 self.held = None;
                 return self.release();
             }
+            Command::ToggleBypass => {
+                self.bypass = !self.bypass;
+                self.last = String::from(if self.bypass {
+                    "bypass: notes pass through"
+                } else {
+                    "bypass off"
+                });
+                return Vec::new();
+            }
+            Command::ArmSplit => {
+                self.split_armed = true;
+                self.last = String::from("press the lowest melody key");
+                return Vec::new();
+            }
+            Command::ClearSplit => {
+                self.split = None;
+                self.last = String::from("no split");
+                return Vec::new();
+            }
         }
         match self.held {
             Some((note, velocity)) => self.sound(note, velocity),
@@ -288,8 +348,11 @@ impl Instrument {
             Some(0) => String::from("root"),
             Some(k) => format!("{k}"),
         };
+        let split = self
+            .split
+            .map_or_else(|| String::from("none"), |n| n.to_string());
         format!(
-            "{} | {} | {} notes, spread {}, bass {}, octave {:+} | follow {}, latch {} || {}",
+            "{} | {} | {} notes, spread {}, bass {}, octave {:+} | follow {}, latch {}, split {}{} || {}",
             self.key,
             self.kinds[self.kind].name(),
             s.note_count,
@@ -298,14 +361,17 @@ impl Instrument {
             s.register,
             if s.follow { "on" } else { "off" },
             if s.latch { "on" } else { "off" },
+            split,
+            if self.bypass { ", BYPASS" } else { "" },
             self.last
         )
     }
 
     fn release(&mut self) -> Vec<MidiMessage> {
+        let channel = self.channel;
         self.sounding
             .drain(..)
-            .map(|note| MidiMessage::NoteOff { note })
+            .map(|note| MidiMessage::NoteOff { channel, note })
             .collect()
     }
 
@@ -367,12 +433,13 @@ impl Instrument {
         let mut out = self.release();
         for n in &numbers {
             out.push(MidiMessage::NoteOn {
+                channel: self.channel,
                 note: n.number,
                 velocity,
             });
         }
         self.sounding = numbers.iter().map(|n| n.number).collect();
-        self.last = describe(&placement, &voicing);
+        self.last = describe(&placement, &voicing, &self.key);
         if s.follow && placement.change == ContextChange::Modulated {
             self.key = placement.context.clone();
         }
@@ -385,23 +452,24 @@ fn notes_c() -> PitchClass<NoteNames> {
     theory_engine::vocab::note_names::notes::C
 }
 
-fn describe(placement: &Placement<NoteNames>, voicing: &Voicing<NoteNames>) -> String {
+fn describe(
+    placement: &Placement<NoteNames>,
+    voicing: &Voicing<NoteNames>,
+    key: &Scale<NoteNames>,
+) -> String {
     let shown = voicing
         .as_slash_chord(&placement.chord)
         .map_or_else(|| placement.chord.to_string(), |s| s.to_string());
-    let degree = placement
-        .root_degree
-        .map(|d| format!(" on {d}"))
-        .unwrap_or_default();
+    let numeral = roman_numeral_text(&placement.chord.in_key(key));
     let context = match placement.change {
-        ContextChange::None => format!("in key{degree}"),
-        ContextChange::Borrowed => format!("borrowed from {}{degree}", placement.context),
+        ContextChange::None => String::from("in key"),
+        ContextChange::Borrowed => format!("borrowed from {}", placement.context),
         ContextChange::Tonicized(d) => {
             format!("applied: dominant of {d} ({})", placement.context)
         }
-        ContextChange::Modulated => format!("modulates to {}{degree}", placement.context),
+        ContextChange::Modulated => format!("modulates to {}", placement.context),
     };
-    format!("{shown} {voicing} {context}")
+    format!("{shown} ({numeral}) {voicing} {context}")
 }
 
 #[cfg(test)]
@@ -425,10 +493,11 @@ mod tests {
     #[test]
     fn a_key_in_the_key_plays_its_chord() {
         let mut inst = Instrument::new();
-        let out = inst.note_on(62, 100);
+        let out = inst.note_on(62, 100, 0);
         assert_eq!(notes_on(&out).len(), 4);
         assert!(inst.status().contains("Dm"), "{}", inst.status());
-        assert!(inst.status().contains("in key on II"), "{}", inst.status());
+        assert!(inst.status().contains("(ii)"), "{}", inst.status());
+        assert!(inst.status().contains("in key"), "{}", inst.status());
         // Every note is D, F or A.
         assert!(notes_on(&out).iter().all(|n| [2, 5, 9].contains(&(n % 12))));
     }
@@ -436,7 +505,8 @@ mod tests {
     #[test]
     fn a_key_outside_the_key_borrows() {
         let mut inst = Instrument::new();
-        let out = inst.note_on(63, 100);
+        let out = inst.note_on(63, 100, 0);
+        assert!(inst.status().contains("(♭III)"), "{}", inst.status());
         assert!(
             inst.status().contains("borrowed from C aeolian"),
             "{}",
@@ -453,7 +523,7 @@ mod tests {
     fn a_fixed_quality_finds_an_applied_reading() {
         let mut inst = Instrument::new();
         inst.command(kind("maj"));
-        inst.note_on(64, 100);
+        inst.note_on(64, 100, 0);
         assert!(
             inst.status().contains("applied: dominant of VI"),
             "{}",
@@ -464,14 +534,14 @@ mod tests {
     #[test]
     fn release_latch_and_retrigger() {
         let mut inst = Instrument::new();
-        let first = inst.note_on(60, 90);
+        let first = inst.note_on(60, 90, 0);
         let sounding = notes_on(&first);
-        let off = inst.note_off(60);
+        let off = inst.note_off(60, 0);
         assert_eq!(off.len(), sounding.len());
         assert!(inst.sounding().is_empty());
         inst.command(Command::ToggleLatch);
-        inst.note_on(65, 90);
-        assert!(inst.note_off(65).is_empty());
+        inst.note_on(65, 90, 0);
+        assert!(inst.note_off(65, 0).is_empty());
         assert_eq!(inst.sounding().len(), 4);
         let off = inst.command(Command::AllNotesOff);
         assert_eq!(off.len(), 4);
@@ -480,7 +550,7 @@ mod tests {
     #[test]
     fn changing_the_kind_while_holding_resounds() {
         let mut inst = Instrument::new();
-        inst.note_on(67, 100);
+        inst.note_on(67, 100, 0);
         let out = inst.command(Command::Kind(1));
         assert!(inst.status().contains("G7"), "{}", inst.status());
         assert_eq!(notes_on(&out).len(), 4);
@@ -491,9 +561,9 @@ mod tests {
     fn setting_the_tonic_and_mode() {
         let mut inst = Instrument::new();
         inst.command(Command::ArmTonic);
-        assert!(inst.note_on(67, 100).is_empty());
+        assert!(inst.note_on(67, 100, 0).is_empty());
         assert_eq!(inst.key().to_string(), "G ionian");
-        inst.note_on(66, 100);
+        inst.note_on(66, 100, 0);
         assert!(inst.status().contains("F♯dim"), "{}", inst.status());
         inst.command(Command::NextMode);
         assert_eq!(inst.key().to_string(), "G dorian");
@@ -504,7 +574,7 @@ mod tests {
         let mut inst = Instrument::new();
         inst.command(Command::NextInversion);
         inst.command(Command::NextInversion);
-        let out = inst.note_on(60, 100);
+        let out = inst.note_on(60, 100, 0);
         let lowest = *notes_on(&out).iter().min().unwrap();
         assert_eq!(lowest % 12, 4, "E in the bass for the first inversion");
         assert!(inst.status().contains("C/E"), "{}", inst.status());
@@ -521,12 +591,58 @@ mod tests {
         inst.command(Command::ToggleFollow);
         inst.command(kind("maj7"));
         // Dmaj7 needs F♯ and C♯: the nearest key that holds it is D major, and it is adopted.
-        inst.note_on(62, 100);
+        inst.note_on(62, 100, 0);
         assert!(
             inst.status().contains("modulates to D ionian"),
             "{}",
             inst.status()
         );
         assert_eq!(inst.key().to_string(), "D ionian");
+    }
+
+    #[test]
+    fn the_split_passes_the_melody_through() {
+        let mut inst = Instrument::new();
+        inst.command(Command::ArmSplit);
+        assert!(inst.note_on(72, 100, 0).is_empty());
+        let melody = MidiMessage::NoteOn {
+            channel: 3,
+            note: 76,
+            velocity: 80,
+        };
+        assert_eq!(inst.note_on(76, 80, 3), vec![melody]);
+        let release = MidiMessage::NoteOff {
+            channel: 3,
+            note: 76,
+        };
+        assert_eq!(inst.note_off(76, 3), vec![release]);
+        // Below the split a key is still a chord root, and the chord keeps its channel.
+        let chord = inst.note_on(60, 100, 2);
+        assert_eq!(notes_on(&chord).len(), 4);
+        assert!(
+            chord
+                .iter()
+                .all(|m| matches!(m, MidiMessage::NoteOn { channel: 2, .. }))
+        );
+        inst.command(Command::ClearSplit);
+        assert!(notes_on(&inst.note_on(76, 100, 0)).len() > 1);
+    }
+
+    #[test]
+    fn bypass_passes_everything_through() {
+        let mut inst = Instrument::new();
+        inst.command(Command::ToggleBypass);
+        let on = MidiMessage::NoteOn {
+            channel: 0,
+            note: 60,
+            velocity: 100,
+        };
+        assert_eq!(inst.note_on(60, 100, 0), vec![on]);
+        let off = MidiMessage::NoteOff {
+            channel: 0,
+            note: 60,
+        };
+        assert_eq!(inst.note_off(60, 0), vec![off]);
+        assert!(inst.status().contains("BYPASS"));
     }
 }

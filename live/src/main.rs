@@ -1,7 +1,9 @@
 //! theory-live: play chords from a MIDI keyboard. A key on the keyboard picks the root; keys on the
 //! computer keyboard pick the chord kind and voicing. Chords go to a virtual MIDI port named
-//! "theory-engine" (or to a named port), so any synth or DAW can play them. Other messages from the
-//! controller (pedals, wheels, knobs) pass through unchanged.
+//! "theory-engine" (or to a named port), so any synth or DAW can play them. It sits in the middle of
+//! a session: every other message from the controller (pedals, wheels, knobs, clock, SysEx) passes
+//! through unchanged, chords keep the channel they were played on, and with a split the keys from
+//! the split up pass through as a melody.
 //!
 //! Usage:
 //!   theory-live --list                         list MIDI ports
@@ -47,7 +49,7 @@ fn matches(name: &str, wanted: &str) -> bool {
 fn run() -> Result<(), Box<dyn Error>> {
     let args: Vec<String> = std::env::args().collect();
     let mut midi_in = MidiInput::new("theory-engine")?;
-    midi_in.ignore(Ignore::All);
+    midi_in.ignore(Ignore::None);
     let midi_out = MidiOutput::new("theory-engine")?;
 
     if args.iter().any(|a| a == "--list") {
@@ -185,10 +187,10 @@ fn midi_handler(
             let mut inst = instrument.lock().expect("instrument lock");
             let messages = match message {
                 [kind, note, velocity] if kind & 0xF0 == 0x90 && *velocity > 0 => {
-                    inst.note_on(*note, *velocity)
+                    inst.note_on(*note, *velocity, kind & 0x0F)
                 }
                 [kind, note, _] if kind & 0xF0 == 0x80 || kind & 0xF0 == 0x90 => {
-                    inst.note_off(*note)
+                    inst.note_off(*note, kind & 0x0F)
                 }
                 _ => {
                     let _ = output.lock().expect("output lock").send(message);
@@ -238,6 +240,9 @@ fn command_for(c: char) -> Option<Command> {
         'h' => Command::ToggleFollow,
         'l' => Command::ToggleLatch,
         ' ' => Command::AllNotesOff,
+        '0' => Command::ToggleBypass,
+        ';' => Command::ArmSplit,
+        '\'' => Command::ClearSplit,
         _ => return None,
     })
 }
@@ -246,8 +251,12 @@ fn send(output: &Arc<Mutex<MidiOutputConnection>>, messages: &[MidiMessage]) {
     let mut out = output.lock().expect("output lock");
     for m in messages {
         let bytes = match *m {
-            MidiMessage::NoteOn { note, velocity } => [0x90, note, velocity],
-            MidiMessage::NoteOff { note } => [0x80, note, 0],
+            MidiMessage::NoteOn {
+                channel,
+                note,
+                velocity,
+            } => [0x90 | channel, note, velocity],
+            MidiMessage::NoteOff { channel, note } => [0x80 | channel, note, 0],
         };
         let _ = out.send(&bytes);
     }
@@ -301,6 +310,9 @@ fn print_help(input: &str, output: &str) -> Result<(), Box<dyn Error>> {
     ))?;
     line(String::from(
         "k set tonic (then press a key)   j next mode   h follow modulations   l latch   space all off   esc quit",
+    ))?;
+    line(String::from(
+        "; split (then press the lowest melody key)   ' no split   0 bypass",
     ))?;
     line(String::new())?;
     Ok(())

@@ -533,3 +533,63 @@ fn voicings_meet_their_requests() {
     }
     assert!(voiced > 300, "only {voiced} requests could be voiced");
 }
+
+#[test]
+fn moving_chords_between_keys_obeys_its_laws() {
+    let modes = [
+        ionian(),
+        dorian(),
+        phrygian(),
+        lydian(),
+        mixolydian(),
+        aeolian(),
+        locrian(),
+        harmonic_minor(),
+        melodic_minor(),
+    ];
+    let shapes = [
+        major_triad(),
+        minor_triad(),
+        dominant_seventh(),
+        major_seventh(),
+        half_diminished_seventh(),
+        augmented_triad(),
+        dominant_ninth(),
+    ];
+    let labels = |c: &ChordInKey<NoteNames>| -> Vec<_> {
+        c.tones()
+            .iter()
+            .map(|t| (t.role, t.degree, t.alteration))
+            .collect()
+    };
+    let mut r = Rng::new(18);
+    for _ in 0..CASES {
+        let (k1, k2) = (random_scale(&mut r, &modes), random_scale(&mut r, &modes));
+        let c = (names_pc(&mut r) + r.pick(&shapes)).in_key(&k1);
+        // Re-reading keeps the notes and round-trips.
+        assert_eq!(c.reread(&k2).chord(), c.chord());
+        assert_eq!(c.reread(&k2).reread(&k1), c);
+        // Labels are consistent, and the tones split into in-key and altered.
+        for t in c.tones() {
+            assert_eq!(k1.note_at(t.degree) + t.alteration, t.pitch_class);
+        }
+        assert_eq!(&c.in_key() | &c.out_of_key(), c.chord().pitch_class_set());
+        // Transfer keeps degrees and alterations, and round-trips.
+        assert_eq!(labels(&c.transfer(&k2)), labels(&c));
+        assert_eq!(c.transfer(&k2).transfer(&k1), c);
+        // Projections land in the key and are stable.
+        let snapped = c.snapped();
+        assert!(snapped.is_diatonic());
+        assert_eq!(snapped.snapped(), snapped);
+        let kept = c.diatonic_part();
+        assert!(kept.tones().iter().all(ToneInKey::in_key));
+        assert_eq!(kept.diatonic_part(), kept);
+        // Transposing chord and key together keeps every label.
+        let i = names_interval(&mut r);
+        assert_eq!(labels(&(c.chord() + i).in_key(&(&k1 + i))), labels(&c));
+        // A diatonic chord's numeral rebuilds it.
+        if c.is_diatonic() {
+            assert_eq!(k1.chord_of(&c.numeral().unwrap()), *c.chord());
+        }
+    }
+}

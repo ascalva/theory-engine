@@ -47,6 +47,7 @@
 #![forbid(unsafe_code)]
 
 pub mod chord;
+pub mod chord_in_key;
 pub mod context;
 pub mod error;
 pub mod geometry;
