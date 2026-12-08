@@ -29,11 +29,11 @@ In `NoteNames`, M3 $`= (4, -2)`$ and P5 $`= (1, 0)`$; C♯ and D♭ sit at $`f =
 the line of fifths and stay distinct.
 
 A chord is a root $`r \in \bar P`$ and a shape $`(c_0, \dots, c_k) \in \bar\Lambda^{k+1}`$ in role
-order. A voicing of a chord forgets its way down:
+order. A voicing of a chord forgets its way down, losing octaves (but not the bass), then the bass,
+then the root:
 
 ```math
-\text{Voicing} \xrightarrow{\ \text{octaves}\ } \text{SlashChord} \xrightarrow{\ \text{bass}\ }
-\text{Chord} \xrightarrow{\ \text{root}\ } \text{PitchClassSet}
+\text{Voicing} \;\to\; \text{SlashChord} \;\to\; \text{Chord} \;\to\; \text{PitchClassSet}
 ```
 
 C6 and Am7 are two chords with one image; C, C/E and C/G are three slash chords over one chord.
@@ -104,15 +104,15 @@ all 24 maps $`T_n, I_n`$ (checked exhaustively; the commutation is also checked 
 The circle views are Fourier coefficients. For $`A \subseteq \mathbb{Z}_n`$ and $`\omega = e^{-2\pi i/n}`$:
 
 ```math
-\hat A(k) = \sum_{a \in A} \omega^{ka}, \qquad
-\widehat{A + t}(k) = \omega^{kt} \hat A(k), \qquad
-\widehat{-A}(k) = \overline{\hat A(k)}, \qquad
-\lvert \hat A(k) \rvert^2 = \sum_{d} \#\{(a, b) \in A^2 : a - b = d\}\, \omega^{kd}.
+F_A(k) = \sum_{a \in A} \omega^{ka}, \qquad
+F_{A + t}(k) = \omega^{kt} F_A(k), \qquad
+F_{-A}(k) = \overline{F_A(k)}, \qquad
+\lvert F_A(k) \rvert^2 = \sum_{d} \#\{(a, b) \in A^2 : a - b = d\}\, \omega^{kd}.
 ```
 
-Drawn on the circle of step $`k`$, $`A`$ has centroid $`\hat A(k) / \lvert A \rvert`$; transposition
+Drawn on the circle of step $`k`$, $`A`$ has centroid $`F_A(k) / \lvert A \rvert`$; transposition
 rotates it and reflection mirrors it, so the magnitudes depend only on interval content. On the
-circle of fifths ($`k = 7`$, and $`\lvert \hat A(7) \rvert = \lvert \hat A(5) \rvert`$) the twelve
+circle of fifths ($`k = 7`$, and $`\lvert F_A(7) \rvert = \lvert F_A(5) \rvert`$) the twelve
 diatonic collections, and no other seven-note sets, reach $`2 + \sqrt 3`$. The maximally even sets
 $`\{\lfloor (nj + m)/k \rfloor : 0 \le j < k\}`$ with $`n = 12`$, $`k = 7`$ run from locrian
 ($`m = 0`$) to lydian ($`m = 6`$); on a time grid they are Euclidean rhythms.
@@ -149,8 +149,8 @@ low-interval limits, the solver minimizes (in cents under the tuning)
 
 ```math
 w_r \sum_{i \notin V} \rho_i
-+ \tfrac{1}{100}\Bigl(w_m\, \delta(V, V_{\mathrm{prev}}) + w_c \bigl\lvert \bar V - c \bigr\rvert
-+ w_s \bigl\lvert \operatorname{span} V - s^{*} \bigr\rvert\Bigr),
++ \frac{1}{100}\Bigl(w_m\, \delta(V, V_{\mathrm{prev}}) + w_c \bigl\lvert \bar V - c \bigr\rvert
++ w_s \bigl\lvert \mathrm{span}(V) - s^{*} \bigr\rvert\Bigr),
 \qquad
 \delta(U, V) = \sum_{u \in U} \min_{v \in V} \lvert u - v \rvert + \sum_{v \in V} \min_{u \in U} \lvert u - v \rvert ,
 ```
